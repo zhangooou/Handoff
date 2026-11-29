@@ -1,0 +1,25 @@
+# Build output
+dist/
+package/staging/
+
+# Local signing material
+.local-signing/
+*.pfx
+*.p12
+*.password
+
+# Per-user settings
+/.claude/settings.local.json
+
+# IDE and operating-system files
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.part

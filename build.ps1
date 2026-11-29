@@ -1,0 +1,30 @@
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'))
+
+$ErrorActionPreference = 'Stop'
+
+$outputDir = $OutputDirectory
+$outputFile = Join-Path $outputDir 'LanHandoff.exe'
+
+New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+if (Test-Path -LiteralPath $outputFile) {
+    Remove-Item -LiteralPath $outputFile -Force
+}
+
+$references = @(
+    'System.dll',
+    'System.Core.dll',
+    'System.Drawing.dll',
+    'System.Windows.Forms.dll',
+    'System.Security.dll'
+)
+
+$sources = @('LanHandoff.cs', 'MainForm.Design.cs', 'BrandArtwork.cs') |
+    ForEach-Object { Join-Path $PSScriptRoot $_ }
+
+Add-Type `
+    -Path $sources `
+    -ReferencedAssemblies $references `
+    -OutputAssembly $outputFile `
+    -OutputType WindowsApplication
+
+Write-Host "Built $outputFile"
