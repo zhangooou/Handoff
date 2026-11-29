@@ -2,6 +2,10 @@
 
 LanHandoff is a Windows-to-Windows software KVM prototype. It lets you use one mouse and keyboard across two PCs on the same home LAN and optionally share copied text between them.
 
+![Animated demo: the mouse cursor moves between two Windows PCs, then text copied on PC 1 is pasted on PC 2.](docs/demo.gif)
+
+*Animated demo of mouse handoff and clipboard sharing.*
+
 File transfer is intentionally not included in the current build.
 
 ## Important safety limits
