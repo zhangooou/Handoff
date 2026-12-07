@@ -1,60 +1,90 @@
-# LanHandoff prototype
+# LanHandoff
 
-LanHandoff is a Windows-to-Windows software KVM prototype. It lets you use one mouse and keyboard across two PCs on the same home LAN and optionally share copied text between them.
+LanHandoff — прототип для Windows, который позволяет управлять двумя компьютерами одной мышью и клавиатурой и обмениваться текстом из буфера обмена в локальной сети. Передача файлов не поддерживается.
 
-![Animated demo: the mouse cursor moves between two Windows PCs, then text copied on PC 1 is pasted on PC 2.](docs/demo.gif)
+![Демо: курсор переходит на второй ПК, а скопированный на первом ПК текст вставляется на втором.](docs/demo.gif)
 
-*Animated demo of mouse handoff and clipboard sharing.*
+## Установка на Windows
 
-File transfer is intentionally not included in the current build.
+**Требования:** Windows 10 версии 2004 (сборка 19041) или новее либо Windows 11, архитектура x64. Администратор нужен для первичного добавления сертификата подписи. Visual Studio, Git и Windows SDK для установки не нужны.
 
-## Important safety limits
+1. На каждом ПК откройте [релизы на GitHub](https://github.com/zhangooou/Handoff/releases) и скачайте **`LanHandoff-win-x64.zip`** из раздела **Assets** последнего релиза. Архив **Source code (zip)** содержит исходники, а не установщик. Если готовый ZIP ещё не опубликован, воспользуйтесь разделом [«Сборка из исходников»](#сборка-из-исходников).
+2. Откройте **Windows PowerShell** в папке с ZIP и проверьте контрольную сумму. Сравните результат с SHA-256 в описании того же релиза. Если суммы не совпадают, не распаковывайте архив и не запускайте скрипт.
 
-- Use it only on a trusted LAN, with the Windows network profile set to **Private** on both PCs. A Private profile alone does not make a shared network trustworthy.
-- Do not expose or forward TCP port `24800` to the internet. Do not use the prototype on public or guest Wi-Fi.
-- TLS encrypts traffic, but the main PC does not verify the second PC's TLS certificate. The six-digit pairing code lets the second PC check the connecting client; it does not authenticate the second PC to the main PC. Do not rely on this prototype to protect sensitive input or clipboard data on an untrusted network.
-- `Ctrl+Alt+F12` always returns control to the primary PC.
-- The shared clipboard supports text only, up to 512 KB. Images and rich formatting are not transferred.
-- Clipboard synchronization can be disabled with the checkbox in the main window.
-- UAC prompts, the Windows secure desktop and automatic discovery are not implemented yet.
+   ```powershell
+   Get-FileHash .\LanHandoff-win-x64.zip -Algorithm SHA256
+   ```
 
-## Build
+3. Распакуйте проверенный архив в новую папку. В ней должны быть три файла рядом: `LanHandoff.msix`, `LanHandoff.cer` и `Install-LanHandoff.ps1`. Если папка `LanHandoff` уже существует, выберите другое имя.
 
-Run in Windows PowerShell:
+   ```powershell
+   Unblock-File .\LanHandoff-win-x64.zip
+   Expand-Archive .\LanHandoff-win-x64.zip -DestinationPath .\LanHandoff
+   Set-Location .\LanHandoff
+   ```
+
+4. Если LanHandoff уже запущен, закройте его через меню значка в области уведомлений. Затем в обычном, **не административном** окне Windows PowerShell запустите:
+
+   ```powershell
+   .\Install-LanHandoff.ps1
+   ```
+
+   MSIX подписан самоподписанным сертификатом. При первой установке Windows запросит права администратора, чтобы добавить сертификат в `LocalMachine\TrustedPeople`. В открывшемся окне сравните отпечаток сертификата с отпечатком в описании релиза и только после этого введите `INSTALL`. Если отпечатки отличаются, закройте окно. Сертификат добавляется для компьютера, а приложение устанавливается для пользователя, запустившего скрипт.
+
+5. После сообщения `LanHandoff installed.` откройте **LanHandoff** из меню «Пуск». Для обновления скачайте ZIP нового релиза и повторите те же шаги. Если сертификат не менялся, подтверждать доверие повторно не нужно.
+
+### Если установка не получается
+
+- **Не найден `.msix` или `.cer`:** убедитесь, что распакованы все три файла одного релиза и скрипт запускается из этой папки.
+- **PowerShell запрещает запуск скриптов:** на личном ПК после проверки SHA-256 можно выполнить `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned` в текущем окне и повторить запуск. Если отдельное окно администратора тоже блокирует скрипт, откройте Windows PowerShell от имени администратора, перейдите в папку распаковки, установите ту же политику только для этого окна и выполните `.\Install-LanHandoff.ps1 -TrustCertificateOnly`. Затем снова запустите скрипт без параметров в обычном окне. Настройки закрытых окон не сохраняются. Если запуск или установка запрещены политикой организации, обратитесь к администратору.
+- **Разные подписи или конфликт с прежней сборкой:** не смешивайте файлы разных релизов. Если Windows сообщает о конфликте с ранее установленной локальной сборкой, удалите старое приложение в **Параметры → Приложения** и повторите установку проверенного комплекта.
+
+## Подключение двух компьютеров
+
+1. Подключите оба ПК к одной доверенной домашней сети и задайте тип сетевого профиля **Частная сеть**. Подключения по Ethernet и Wi‑Fi можно сочетать. Если брандмауэр Windows запрашивает разрешение, разрешите доступ только для частных сетей.
+2. На втором ПК выберите **Второй компьютер**, нажмите **Начать приём** и запомните IPv4-адрес и шестизначный код.
+3. На основном ПК выберите **Основной компьютер**, введите адрес и код, укажите расположение второго экрана и нажмите **Подключить**.
+4. Переведите курсор через выбранный край экрана. Чтобы вернуться, переведите курсор через противоположный край второго экрана. На основном ПК `Ctrl+Alt+F12` принудительно возвращает управление.
+5. Чтобы отключить обмен текстом, снимите флажок общего буфера обмена. Закрытие окна сворачивает приложение в область уведомлений; для завершения используйте меню значка.
+
+`F11` включает полноэкранный режим; `Esc` или `F11` возвращают прежний размер окна. Если соединение не устанавливается, проверьте, что адреса находятся в одной подсети и на роутере выключена изоляция клиентов Wi‑Fi. Приложение показывает предпочтительный IPv4-адрес локальной сети и обычно игнорирует VPN и виртуальные адаптеры.
+
+**Ограничения безопасности:** не используйте приложение в публичных или гостевых сетях и не открывайте TCP-порт `24800` в интернет. TLS шифрует соединение, но основной ПК не проверяет сертификат второго ПК; код сопряжения проверяет только входящее подключение. Общий буфер поддерживает только обычный текст до 512 КБ. Автообнаружение, управление окнами UAC и защищённым рабочим столом не поддерживаются.
+
+## Сборка из исходников
+
+Команды ниже выполняются в **Windows PowerShell 5.1** (`powershell.exe`), не в PowerShell 7 (`pwsh`). Клонируйте репозиторий или скачайте и распакуйте его исходники:
+
+```powershell
+git clone https://github.com/zhangooou/Handoff.git
+Set-Location Handoff
+```
+
+Из корня проекта соберите приложение и при необходимости запустите встроенный тест канала управления:
 
 ```powershell
 .\build.ps1
-```
-
-The executable is written to `dist\LanHandoff.exe`. You can launch it directly to preview the interface without installing anything. To also build the signed MSIX installer, first make sure `Microsoft.Windows.SDK.BuildTools` is available in `..\.nuget\packages` (the cache next to the repository). The packaging script uses the `x64` copies of `makeappx.exe` and `signtool.exe` from that package:
-
-```powershell
-.\package\build-msix.ps1
-```
-
-This produces `LanHandoff.msix`, `LanHandoff.cer`, and `Install-LanHandoff.ps1` in `dist`.
-
-Run the control-channel integration test with:
-
-```powershell
 .\dist\LanHandoff.exe --self-test-control-channel
 ```
 
-The previous `--self-test-dual-channel` argument remains as a compatibility alias and now runs the same control-only test.
+`dist\LanHandoff.exe` можно запустить без установки. Если запуск локальных скриптов запрещён, смотрите раздел [«Если установка не получается»](#если-установка-не-получается).
 
-## Use on two computers
+### Сборка подписанного MSIX
 
-1. Copy `LanHandoff.msix`, `LanHandoff.cer`, and `Install-LanHandoff.ps1` from `dist` to both PCs.
-2. Exit any running LanHandoff instance via the tray menu. In Windows PowerShell opened in that folder, run `.\Install-LanHandoff.ps1`. If prompted, confirm the UAC dialog, verify that the certificate is from your own build, and type `INSTALL` to trust it on this PC. The script does not change Windows sideloading policy.
-3. Make sure both Windows network profiles are **Private** and both PCs are connected to the same router. One may use Ethernet and the other Wi-Fi.
-4. If Windows Firewall asks, allow the app on Private networks only.
-5. On the second PC, select **Второй компьютер**, click **Начать приём**, and note its IPv4 address and six-digit code.
-6. On the main PC, select **Основной компьютер**, enter that IPv4 address and code, and choose whether the second PC is to the right, left, above, or below the main PC.
-7. Click **Подключить** and move the pointer through the selected edge of the main PC. Move through the opposite edge of the second PC to return.
-8. Copy text on either computer and paste it on the other. Clear the shared-clipboard checkbox if copied text must remain local.
-9. Close the main window when it is not needed. LanHandoff keeps running in the notification area; double-click its tray icon to reopen it.
-10. If anything behaves unexpectedly, press `Ctrl+Alt+F12` on the main PC.
+Скрипт ищет x64-версии `makeappx.exe` и `signtool.exe` из NuGet-пакета `Microsoft.Windows.SDK.BuildTools` в папке `.nuget\packages` **рядом с репозиторием**, а не внутри него. Следующие команды скачивают с NuGet.org проверенную версию инструментария и распаковывают её в нужную папку. Запускайте их из корня проекта:
 
-Press `F11` or use the button in the banner to open fullscreen on the current monitor. Press `Esc` or `F11` to return to the previous window size and state.
+```powershell
+$id = 'microsoft.windows.sdk.buildtools'
+$version = '10.0.26100.9457'
+$workspace = Split-Path -Parent (Get-Location).Path
+$destination = Join-Path $workspace ".nuget\packages\$id\$version"
+$sdkZip = Join-Path $env:TEMP ("$id.$version." + [guid]::NewGuid().ToString('N') + '.zip')
+$url = "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.$version.nupkg"
+Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $sdkZip
+Expand-Archive -LiteralPath $sdkZip -DestinationPath $destination -Force
+Remove-Item -LiteralPath $sdkZip
 
-The second-PC screen shows one preferred physical-LAN IPv4 address and ignores common VPN/virtual adapters. If the connection fails, verify that the two addresses share the same subnet (commonly `192.168.1.x`) and that the router does not enable AP/client isolation for Wi-Fi devices.
+.\package\build-msix.ps1
+```
+
+В `dist` появятся `LanHandoff.msix`, `LanHandoff.cer` и `Install-LanHandoff.ps1`. Своя сборка подписывается локальным сертификатом; сверяйте его отпечаток с доверенной копией своего сертификата, а не со страницей GitHub-релиза. Для обновления уже установленной сборки сохраняйте тот же ключ подписи и увеличивайте `Version` в `package\AppxManifest.xml`. Закрытый ключ (`.pfx`) и его пароль не публикуйте.

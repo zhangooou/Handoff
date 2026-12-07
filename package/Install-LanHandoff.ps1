@@ -23,7 +23,7 @@ $trustedCertificatePath = Join-Path $certificateStore $thumbprint
 
 function Add-LanHandoffCertificate {
     Write-Host 'This trusts the local LanHandoff signing certificate in LocalMachine\TrustedPeople.' -ForegroundColor Yellow
-    Write-Host 'Only continue if these files came from your own LanHandoff build.' -ForegroundColor Yellow
+    Write-Host 'Only continue after verifying the certificate against the official GitHub release or your own build.' -ForegroundColor Yellow
     Write-Host "Certificate thumbprint: $thumbprint" -ForegroundColor Yellow
     $answer = Read-Host 'Type INSTALL to continue'
     if ($answer -cne 'INSTALL') { throw 'Cancelled. No certificate was imported.' }
