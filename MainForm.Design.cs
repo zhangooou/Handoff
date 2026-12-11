@@ -62,7 +62,7 @@ namespace LanHandoff
             _layout = Grid();
             _layout.Dock = DockStyle.None;
             _layout.Padding = new Padding(22, 20, 22, 12);
-            Heights(_layout, 132, 86, 348, 46, 30);
+            Heights(_layout, 102, 78, 466, 48, 28);
             _page.Controls.Add(_layout);
             _layout.Controls.Add(BuildHero(), 0, 0);
             _layout.Controls.Add(BuildRolePicker(), 0, 1);
@@ -89,7 +89,7 @@ namespace LanHandoff
             _targetMode.CheckedChanged += delegate { UpdateMode(); };
             UpdateMode();
 
-            ClientSize = new Size(970, 680);
+            ClientSize = new Size(990, 758);
             MinimumSize = new Size(560, 460);
             _viewport.SizeChanged += delegate { ArrangeDashboard(); };
             _page.SizeChanged += delegate { ArrangeDashboard(); };
@@ -102,11 +102,10 @@ namespace LanHandoff
             HeroSurface hero = new HeroSurface { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 14) };
             TableLayoutPanel copy = Grid();
             copy.BackColor = Color.Transparent;
-            copy.Padding = new Padding(84, 13, 20, 12);
-            Heights(copy, 19, 45, 25);
-            copy.Controls.Add(Copy("ЛОКАЛЬНАЯ СЕТЬ  /  WINDOWS", 8.5f, Color.FromArgb(176, 195, 255), true));
-            copy.Controls.Add(Copy("LanHandoff", 27f, Color.White, true));
-            copy.Controls.Add(Copy("Одна мышь и клавиатура. Два компьютера.", 10f, Color.FromArgb(218, 228, 255)));
+            copy.Padding = new Padding(68, 9, 20, 8);
+            Heights(copy, 40, 25);
+            copy.Controls.Add(Copy("LanHandoff", 23f, Color.White, true));
+            copy.Controls.Add(Copy("Общее управление в локальной сети", 10f, Color.FromArgb(218, 228, 255)));
             _fullscreenButton = new FullscreenButton();
             _fullscreenButton.Click += delegate { ToggleFullscreen(); };
             hero.Controls.Add(copy);
@@ -149,7 +148,7 @@ namespace LanHandoff
             fields.Controls.Add(Field("TCP-ПОРТ", EntrySurface(_portBox), 0), 2, 0);
             view.Controls.Add(fields, 0, 3);
 
-            view.Controls.Add(Copy("Где находится второй экран?", 10f, Ink, true), 0, 5);
+            view.Controls.Add(Copy("Перетащите второй экран или выберите сторону", 10f, Ink, true), 0, 5);
             TableLayoutPanel placement = Grid(25, 25, 25, 25);
             string[] directions = { "→ Справа", "← Слева", "↑ Сверху", "↓ Снизу" };
             // The four choices follow PeerPlacement's enum order.
@@ -162,13 +161,15 @@ namespace LanHandoff
                 _placementButtons[i] = direction;
                 placement.Controls.Add(direction, i, 0);
             }
-            view.Controls.Add(placement, 0, 6);
+            _map = new MonitorLayout { Choose = side => _placementButtons[(int)side].Checked = true };
+            view.Controls.Add(_map, 0, 6);
+            view.Controls.Add(placement, 0, 7);
             _placementHint = Copy(string.Empty, 9f, Muted);
-            view.Controls.Add(_placementHint, 0, 7);
+            view.Controls.Add(_placementHint, 0, 8);
 
             _connectButton = new ActionButton("Подключить");
             _connectButton.Click += ConnectClicked;
-            view.Controls.Add(ActionRow(_connectButton, out _controllerFooter), 0, 8);
+            view.Controls.Add(ActionRow(_connectButton, out _controllerFooter), 0, 9);
             return view;
         }
 
@@ -191,18 +192,18 @@ namespace LanHandoff
             _receiveHint = Copy("Код сопряжения появится после запуска приёма.", 9.5f, Accent);
             note.Controls.Add(_receiveHint);
             view.Controls.Add(note, 0, 5);
-            view.SetRowSpan(note, 3);
+            view.SetRowSpan(note, 4);
 
             _startButton = new ActionButton("Начать приём");
             _startButton.Click += StartTargetClicked;
-            view.Controls.Add(ActionRow(_startButton, out _targetFooter), 0, 8);
+            view.Controls.Add(ActionRow(_startButton, out _targetFooter), 0, 9);
             return view;
         }
 
         private TableLayoutPanel BuildSidebar()
         {
             TableLayoutPanel sidebar = Grid();
-            Heights(sidebar, 132, 110, 106);
+            Heights(sidebar, 124, 107, 104, 131);
 
             var state = SidebarCard(sidebar, 0, 12, 19, 29);
             state.Controls.Add(Copy("СОСТОЯНИЕ", 8f, Muted, true));
@@ -225,7 +226,7 @@ namespace LanHandoff
             _clipboardHint = Copy("Только новый текст · до 512 КБ", 8.5f, Muted);
             clipboard.Controls.Add(_clipboardHint);
 
-            var shortcut = SidebarCard(sidebar, 2, 0, 19, 35);
+            var shortcut = SidebarCard(sidebar, 2, 10, 19, 35);
             shortcut.Controls.Add(Copy("БЫСТРЫЙ ВОЗВРАТ", 8f, Muted, true));
             FlowLayoutPanel keys = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
             foreach (string key in new[] { "Ctrl", "Alt", "F12" })
@@ -240,6 +241,21 @@ namespace LanHandoff
             }
             shortcut.Controls.Add(keys);
             shortcut.Controls.Add(Copy("На основном компьютере", 8.5f, Muted));
+            var game = SidebarCard(sidebar, 3, 0, 19, 29);
+            Heights(game, 19, 30, 30, 0);
+            game.Controls.Add(Copy("ИГРОВОЙ РЕЖИМ", 8f, Muted, true));
+            _game = Option("Остановить переходы", false);
+            _fullGuard = Option("В полном экране", false);
+            _guardHint = Copy("Переходы разрешены", 8.5f, Muted);
+            foreach (var check in new[] { _game, _fullGuard })
+            {
+                check.Dock = DockStyle.Fill;
+                check.Font = new Font("Segoe UI", 9.5f);
+                check.Margin = Padding.Empty;
+                check.CheckedChanged += GuardChanged;
+                game.Controls.Add(check);
+            }
+            game.Controls.Add(_guardHint);
             return sidebar;
         }
 
@@ -252,11 +268,11 @@ namespace LanHandoff
             _layout.SuspendLayout();
             try
             {
-                float scale = _layout.RowStyles[0].Height / 132f;
+                float scale = _layout.RowStyles[0].Height / 102f;
                 // Measure the outer viewport, not the scrollbar-dependent client width, to
                 // keep the breakpoint stable when the vertical scrollbar appears.
                 _compactLayout = _viewport.Width < 788 * scale;
-                int bodyHeight = Pixels(348, scale);
+                int bodyHeight = Pixels(466, scale);
                 _layout.RowStyles[2].Height = _compactLayout == true ? bodyHeight * 2 + Pixels(14, scale) : bodyHeight;
                 int height = _layout.Padding.Vertical;
                 foreach (RowStyle row in _layout.RowStyles) height += (int)Math.Ceiling(row.Height);
@@ -284,9 +300,9 @@ namespace LanHandoff
 
         private void ArrangeWorkspace()
         {
-            float scale = _layout.RowStyles[0].Height / 132f;
+            float scale = _layout.RowStyles[0].Height / 102f;
             int gap = Pixels(14, scale);
-            int height = Pixels(348, scale);
+            int height = Pixels(466, scale);
             int width = _body.ClientSize.Width;
             if (_compactLayout == true)
             {
@@ -379,6 +395,8 @@ namespace LanHandoff
         private void UpdatePlacementHint()
         {
             if (_placementHint == null) return;
+            _map.Side = SelectedPlacement();
+            _map.Invalidate();
             string[] edges = { "правый", "левый", "верхний", "нижний" };
             _placementHint.Text = "Для перехода проведите курсор через " + edges[(int)SelectedPlacement()] + " край.";
         }
@@ -396,6 +414,8 @@ namespace LanHandoff
             _portBox.Enabled = !_connecting && !controllerLive && !listenerOn;
             _receivePortBox.Enabled = _portBox.Enabled;
             _ipBox.ReadOnly = _codeBox.ReadOnly = _connecting || controllerLive;
+            _game.Enabled = _fullGuard.Enabled = !_targetMode.Checked;
+            _map.Enabled = !_connecting && !controllerLive;
             foreach (RadioButton option in _placementButtons) option.Enabled = !_connecting && !controllerLive;
             ClipboardSession clipboard = CurrentClipboard;
             _clipboardHint.Text = !_clipboardCheck.Checked ? "Только новый текст · до 512 КБ" :
@@ -466,7 +486,7 @@ namespace LanHandoff
             TableLayoutPanel grid = Grid();
             grid.BackColor = Color.Transparent;
             grid.Padding = new Padding(20, 16, 20, 16);
-            Heights(grid, 34, 34, 12, 63, 17, 22, 42, 0, 46);
+            Heights(grid, 34, 30, 8, 63, 13, 22, 130, 42, 0, 46);
             titleLabel = new MotionTitle(title);
             grid.Controls.Add(titleLabel, 0, 0);
             grid.Controls.Add(Copy(description, 9.5f, Muted), 0, 1);

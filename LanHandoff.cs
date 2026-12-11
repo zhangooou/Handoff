@@ -147,6 +147,13 @@ namespace LanHandoff
         private int _lastY;
         private bool _cursorHidden;
 
+        private bool _paused;
+        public bool Paused
+        {
+            get { return _paused; }
+            set { _paused = value; if (value && _remote) DeactivateRemote(); }
+        }
+
         public bool RemoteActive { get { return _remote; } }
 
         public InputHookManager(ControllerClient client, PeerPlacement placement, Action<string, bool> status)
@@ -223,7 +230,7 @@ namespace LanHandoff
 
             if (!_remote)
             {
-                if (!injected && message == NativeMethods.WM_MOUSEMOVE && _client.IsConnected)
+                if (!_paused && !injected && message == NativeMethods.WM_MOUSEMOVE && _client.IsConnected)
                 {
                     Point point = new Point(data.pt.X, data.pt.Y);
                     Rectangle bounds = Screen.FromPoint(point).Bounds;
@@ -336,7 +343,7 @@ namespace LanHandoff
             _clipboardTimer.Start();
             BuildTrayIcon();
             Shown += delegate { LoadProfile(); };
-            _clipboardTimer.Tick += delegate { AutoTick(); };
+            _clipboardTimer.Tick += delegate { AutoTick(); RefreshGuard(); };
             if (startHidden) Shown += delegate { BeginInvoke((Action)HideToTray); };
             FormClosing += OnClosing;
             Resize += delegate { if (WindowState == FormWindowState.Minimized) HideToTray(); };
@@ -390,6 +397,7 @@ namespace LanHandoff
                 if (_controller != client || !client.IsConnected) return;
                 _hooks = new InputHookManager(client, SelectedPlacement(), SetStatus);
                 _hooks.Start();
+                RefreshGuard();
                 _activeDevice = client.Paired ?? saved;
                 if (_activeDevice != null && _store != null)
                 {
@@ -464,7 +472,7 @@ namespace LanHandoff
                 server.Start((int)_portBox.Value, false, _remember.Checked ? _store : null);
                 if (_store != null)
                 {
-                    _store.Receiver = true;
+                    _store.Receiver = _remember.Checked;
                     _store.ListenPort = (int)_portBox.Value;
                     _store.Save();
                 }
@@ -536,6 +544,9 @@ namespace LanHandoff
                 Close();
             };
             menu.Items.Add(open);
+            _trayGame = new ToolStripMenuItem("Приостановить переходы");
+            _trayGame.Click += delegate { _game.Checked = !_game.Checked; };
+            menu.Items.Add(_trayGame);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exit);
 

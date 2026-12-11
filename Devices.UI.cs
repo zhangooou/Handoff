@@ -48,6 +48,11 @@ namespace LanHandoff
             {
                 _store = new DeviceStore(Path.Combine(Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData), "LanHandoff"));
+                _loading = true;
+                _game.Checked = _store.Game;
+                _fullGuard.Checked = _store.Fullscreen;
+                _loading = false;
+                _trayGame.Checked = _game.Checked;
                 _remember.Checked = _store.HasController || _store.Devices.Count > 0;
                 _portBox.Value = _store.ListenPort;
                 if (_store.Receiver) _targetMode.Checked = true;
