@@ -57,7 +57,8 @@ namespace LanHandoff
         Ping = 9,
         SetReturnEdge = 10,
         ClipboardText = 11,
-        ClipboardEnabled = 13
+        ClipboardEnabled = 13,
+        Offer = 16, Decision = 17, Block = 18, Receipt = 19
     }
 
     internal enum PeerPlacement
@@ -75,6 +76,7 @@ namespace LanHandoff
         public int B;
         public bool Down;
         public string Text;
+        public Attachment Attachment;
     }
 
     internal static class WireProtocol
@@ -333,6 +335,7 @@ namespace LanHandoff
             Text = "LanHandoff";
             StartPosition = FormStartPosition.CenterScreen;
             BuildInterface();
+            SetupTransfers();
             _clipboardTimer = new System.Windows.Forms.Timer();
             _clipboardTimer.Interval = 500;
             _clipboardTimer.Tick += delegate
@@ -523,6 +526,7 @@ namespace LanHandoff
         {
             ClipboardSession session = CurrentClipboard;
             if (session != null) session.SetLocal(_clipboardCheck.Checked);
+            BindTransfers();
             UpdateDashboard();
             if (_trayIcon == null) return;
             bool connected = (_controller != null && _controller.IsConnected) ||
@@ -614,6 +618,7 @@ namespace LanHandoff
         private void CheckClipboard()
         {
             _clipboardRetry = false;
+            if (OfferClipboard(false)) return;
             if (!_clipboardCheck.Checked) return;
             ClipboardSession session = CurrentClipboard;
             if (session == null) return;

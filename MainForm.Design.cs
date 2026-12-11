@@ -356,6 +356,8 @@ namespace LanHandoff
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (keyData == (Keys.Control | Keys.V) && _transfers != null && !_ipBox.Focused && !_codeBox.Focused)
+                return OfferClipboard(true);
             if (keyData == Keys.F11 || (keyData == Keys.Escape && _fullscreen))
             {
                 // Ignore key repeat; holding F11 should not oscillate between modes.

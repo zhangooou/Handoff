@@ -38,7 +38,10 @@ namespace LanHandoff
             _remember = new CheckBox { Text = "Запомнить пару", AutoSize = true,
                 Margin = new Padding(3, 11, 10, 0), Font = new Font("Segoe UI",9f), ForeColor = Ink };
             _toolTips.SetToolTip(_remember, "Включите на обоих ПК до подключения. Повторный вход только для сохранённой пары.");
-            bar.Controls.AddRange(new Control[] { _find, _options, _remember });
+            _share = ToolButton("Передать", 95);
+            _share.Click += delegate { ShareMenu(); };
+            _toolTips.SetToolTip(_share, "Файл или изображение до 32 МБ. Можно перетащить файл в окно.");
+            bar.Controls.AddRange(new Control[] { _find, _options, _share, _remember });
             return bar;
         }
 

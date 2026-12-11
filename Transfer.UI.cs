@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Specialized;
+using System.Drawing;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace LanHandoff
+{
+    internal sealed partial class MainForm
+    {
+        private Button _share;
+        private Transfers _transfers;
+        private bool _offerOnCopy;
+        private uint _lastOffer;
+        private string _destination;
+
+        private void SetupTransfers()
+        {
+            AllowDrop = true;
+            DragEnter += delegate(object sender, DragEventArgs e)
+            {
+                e.Effect = _transfers != null && e.Data.GetDataPresent(DataFormats.FileDrop) ?
+                    DragDropEffects.Copy : DragDropEffects.None;
+            };
+            DragDrop += delegate(object sender, DragEventArgs e)
+            {
+                var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (paths != null && paths.Length == 1) OfferFile(paths[0]);
+                else SetStatus("Перетащите один файл.", true);
+            };
+        }
+
+        private void ShareMenu()
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Выбрать файл…", null, delegate
+            {
+                using (var file = new OpenFileDialog { CheckFileExists = true, Multiselect = false })
+                    if (file.ShowDialog(this) == DialogResult.OK) OfferFile(file.FileName);
+            });
+            menu.Items.Add("Из буфера  ·  Ctrl+V", null, delegate { OfferClipboard(true); });
+            var copy = new ToolStripMenuItem("Предлагать при копировании") { Checked = _offerOnCopy };
+            copy.Click += delegate { _offerOnCopy = !_offerOnCopy; _lastOffer = NativeMethods.GetClipboardSequenceNumber(); };
+            menu.Items.Add(copy);
+            menu.Closed += delegate { menu.Dispose(); };
+            menu.Show(_share, 0, _share.Height);
+        }
+
+        private void BindTransfers()
+        {
+            Transfers next = _controller != null ? _controller.Transfers : _server != null ? _server.Transfers : null;
+            _share.Enabled = next != null;
+            if (_transfers == next) return;
+            _transfers = next;
+            _destination = null;
+            _offerOnCopy = false;
+            if (next == null) return;
+            _lastOffer = NativeMethods.GetClipboardSequenceNumber();
+            next.Status = message => Post(delegate { if (_transfers == next) SetStatus(message, false); });
+            next.Received = a => Post(delegate { if (_transfers == next) FinishTransfer(next, a); });
+            next.Offer = a => Post(delegate
+            {
+                if (_transfers != next) return;
+                bool accept = false;
+                try
+                {
+                    if (a.IsImage) accept = Ask("Принять изображение " + a.Width + " × " + a.Height + " в буфер обмена?");
+                    else
+                    {
+                        using (var save = new SaveFileDialog { Title = "Входящий файл  ·  " + FormatSize(a.Size),
+                            FileName = a.Name, AddExtension = false, OverwritePrompt = true })
+                        {
+                            if (save.ShowDialog(this) == DialogResult.OK && _transfers == next)
+                            {
+                                if (File.Exists(save.FileName)) SetStatus("Выберите новое имя. Замена файлов отключена.", true);
+                                else { _destination = save.FileName; accept = true; }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex) { SetStatus(ex.Message, true); }
+                finally { next.Decide(a, accept && _transfers == next); }
+            });
+        }
+
+        private bool Ask(string prompt)
+        {
+            return MessageBox.Show(this, prompt, "LanHandoff", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        private static string FormatSize(int size)
+        {
+            return size >= 1048576 ? (size / 1048576.0).ToString("0.0") + " МБ" :
+                Math.Ceiling(size / 1024.0) + " КБ";
+        }
+
+        private async void OfferFile(string path)
+        {
+            Transfers target = _transfers;
+            if (target == null) return;
+            try
+            {
+                if (path.StartsWith(@"\\", StringComparison.Ordinal)) throw new IOException("Выберите локальный файл.");
+                FileInfo info = new FileInfo(path);
+                if (!info.Exists || info.Length > Attachment.Limit) throw new IOException("Выберите один файл до 32 МБ.");
+                if (!Ask("Предложить другому ПК файл «" + info.Name + "» (" + FormatSize((int)info.Length) + ")?")) return;
+                Attachment a = await Task.Run(() => Attachment.FromFile(path));
+                if (_transfers != target) return;
+                target.Start(a);
+                SetStatus("Ожидание ответа получателя.", false);
+            }
+            catch (Exception ex) { SetStatus(ex.Message, true); }
+        }
+
+        private bool OfferClipboard(bool manual)
+        {
+            Transfers target = _transfers;
+            if (target == null) return false;
+            uint sequence = NativeMethods.GetClipboardSequenceNumber();
+            if (!manual && (!_offerOnCopy || sequence == _lastOffer)) return false;
+            try
+            {
+                _lastOffer = sequence;
+                if (Clipboard.ContainsFileDropList())
+                {
+                    StringCollection paths = Clipboard.GetFileDropList();
+                    if (paths.Count == 1) OfferFile(paths[0]);
+                    else SetStatus("Можно отправить один файл.", true);
+                    return true;
+                }
+                if (Clipboard.ContainsImage())
+                {
+                    using (Image img = Clipboard.GetImage())
+                    {
+                        if (img != null && Ask("Отправить изображение " + img.Width + " × " + img.Height + "?") && _transfers == target)
+                        {
+                            target.Start(Attachment.FromImage(img));
+                            SetStatus("Ожидание ответа получателя.", false);
+                        }
+                    }
+                    return true;
+                }
+                if (manual) SetStatus("Скопируйте файл или изображение.", true);
+            }
+            catch (Exception ex) { SetStatus(ex.Message, true); }
+            return false;
+        }
+
+        private void FinishTransfer(Transfers target, Attachment a)
+        {
+            bool success = false;
+            try
+            {
+                if (a.IsImage)
+                {
+                    using (Bitmap image = a.ToBitmap()) Clipboard.SetImage(image);
+                    success = true;
+                }
+                else
+                {
+                    using (var file = new FileStream(_destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        file.Write(a.Data, 0, a.Size);
+                    success = true;
+                    Clipboard.SetFileDropList(new StringCollection { _destination });
+                }
+                _lastOffer = NativeMethods.GetClipboardSequenceNumber();
+                if (CurrentClipboard != null) CurrentClipboard.MarkHandled(_lastOffer);
+                SetStatus(a.IsImage ? "Изображение в буфере. Нажмите Ctrl+V." : "Файл сохранён и скопирован в буфер.", false);
+            }
+            catch (Exception ex) { SetStatus((success ? "Файл сохранён. " : "") + ex.Message, true); }
+            finally { _destination = null; target.Complete(a, success); }
+        }
+    }
+}

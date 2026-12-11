@@ -23,6 +23,7 @@ namespace LanHandoff
                 TestGeometry();
                 TestPairing();
                 TestClipboard();
+                TestAttachments();
                 if (!localOnly)
                 {
                     TestTrust();
@@ -128,6 +129,50 @@ namespace LanHandoff
             }
         }
 
+        private static void TestAttachments()
+        {
+            using (Bitmap original = new Bitmap(17, 8))
+            {
+                original.SetPixel(14, 7, Color.Teal);
+                Attachment a = Attachment.FromImage(original);
+                using (Bitmap restored = a.ToBitmap())
+                    Check(restored.GetPixel(14, 7).ToArgb() == Color.Teal.ToArgb(), "pixel roundtrip");
+            }
+            foreach (Attachment invalid in new[] {
+                new Attachment { Name = "../outside" },
+                new Attachment { Name = "huge", Size = Attachment.Limit + 1 },
+                new Attachment { Name = "invalid", Width = 100, Height = 100, Size = 1 } })
+            {
+                bool rejected = false;
+                try { invalid.Validate(); } catch (InvalidDataException) { rejected = true; }
+                Check(rejected, "invalid attachment");
+            }
+        }
+
+        private static void TestTransfer(Transfers source, Transfers destination)
+        {
+            byte[] bytes = new byte[149123];
+            new Random(5).NextBytes(bytes);
+            var file = new Attachment { Name = "пример.bin", Data = bytes, Size = bytes.Length };
+            using (var receipt = new ManualResetEventSlim())
+            {
+                bool received = false;
+                source.Status = delegate { receipt.Set(); };
+                destination.Received = a =>
+                {
+                    received = a.Name == file.Name && System.Linq.Enumerable.SequenceEqual(a.Data, bytes);
+                    destination.Complete(a, received);
+                };
+                destination.Offer = a => destination.Decide(a, false);
+                source.Start(file);
+                Check(receipt.Wait(3000) && !received, "declined file");
+                receipt.Reset();
+                destination.Offer = a => destination.Decide(a, true);
+                source.Start(file);
+                Check(receipt.Wait(3000) && received, "multi-block TLS file");
+            }
+        }
+
         private static void TestTrust()
         {
             IPAddress ip = IPAddress.Parse("192.168.1.12");
@@ -198,6 +243,8 @@ namespace LanHandoff
                     Check(sent.Wait(3000), "controller to target");
                     server.SendClipboardText("reply", server.Clipboard);
                     Check(reply.Wait(3000), "target to controller");
+                    TestTransfer(client.Transfers, server.Transfers);
+                    TestTransfer(server.Transfers, client.Transfers);
                     client.Dispose();
                     Check(SpinWait.SpinUntil(() => server.PairingCode != null, 3000), "fresh pairing window");
                 }

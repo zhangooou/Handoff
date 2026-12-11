@@ -16,6 +16,14 @@ namespace LanHandoff
         private readonly Action<string> _disconnected;
         private readonly TcpClient _client = new TcpClient();
         private volatile SessionChannel _channel;
+        public Transfers Transfers
+        {
+            get
+            {
+                SessionChannel channel = _channel;
+                return channel != null && channel.IsOpen ? channel.Transfers : null;
+            }
+        }
         private int _disposed;
 
         public ControllerClient(Action<int> returnControl, Action<string> clipboardReceived, Action<string> disconnected)

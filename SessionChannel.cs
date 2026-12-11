@@ -16,9 +16,11 @@ namespace LanHandoff
         private readonly TcpClient _client;
         private int _closed;
         public readonly ClipboardSession Clipboard;
+        public readonly Transfers Transfers;
 
         public SessionChannel(TcpClient client)
         {
+            Transfers = new Transfers(Send);
             _client = client;
             _client.ReceiveTimeout = _client.SendTimeout = TimeoutMs;
             Clipboard = new ClipboardSession(enabled =>
@@ -37,6 +39,7 @@ namespace LanHandoff
                 {
                     WireMessage type = (WireMessage)reader.ReadByte();
                     if (type == WireMessage.ClipboardEnabled) Clipboard.SetPeer(reader.ReadBoolean());
+                    else if (type >= WireMessage.Offer && type <= WireMessage.Receipt) Transfers.Read(type, reader);
                     else if (type != WireMessage.Ping) receive(type, reader);
                 }
             }
@@ -64,6 +67,7 @@ namespace LanHandoff
                     if (packet == null) continue;
                     if (packet.Type == WireMessage.ClipboardText && !Clipboard.Enabled) continue;
                     WritePacket(writer, packet);
+                    if (packet.Type == WireMessage.Block) Transfers.AfterBlock();
                 }
             }
             finally { Dispose(); }
@@ -88,6 +92,15 @@ namespace LanHandoff
                 case WireMessage.ReturnControl:
                     writer.Write(packet.A);
                     break;
+                case WireMessage.Offer:
+                    Transfers.WriteHeader(writer, packet.Attachment);
+                    break;
+                case WireMessage.Block:
+                    writer.Write(packet.B);
+                    writer.Write(packet.Attachment.Data, packet.A, packet.B);
+                    break;
+                case WireMessage.Receipt:
+                case WireMessage.Decision:
                 case WireMessage.ClipboardEnabled:
                     writer.Write(packet.Down);
                     break;

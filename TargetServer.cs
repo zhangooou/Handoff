@@ -29,6 +29,14 @@ namespace LanHandoff
         private DeviceStore _store;
         public bool TrustedOnly { get; private set; }
         private volatile SessionChannel _channel;
+        public Transfers Transfers
+        {
+            get
+            {
+                SessionChannel channel = _channel;
+                return channel != null && channel.IsOpen ? channel.Transfers : null;
+            }
+        }
         private volatile bool _running;
         private int _returnEdge;
         private bool _remote;
