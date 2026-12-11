@@ -32,15 +32,19 @@ namespace LanHandoff
 
         public ClipboardSession Clipboard { get { return IsConnected ? _channel.Clipboard : null; } }
 
-        public Task ConnectAsync(string host, int port, string pairingCode, Func<string, bool> verify)
+        public Device Paired { get; private set; }
+
+        public Task ConnectAsync(string host, int port, string pairingCode, Func<string, bool> verify,
+            bool remember = false, Device saved = null)
         {
             return Task.Run(delegate
             {
                 SslStream ssl = null;
                 bool confirmed = false;
+                string fingerprint = null;
                 try
                 {
-                    if (!PairingWindow.ValidCode(pairingCode)) throw new ArgumentException("Введите шесть цифр.");
+                    if (saved == null && !PairingWindow.ValidCode(pairingCode)) throw new ArgumentException("Введите шесть цифр.");
                     _client.NoDelay = true;
                     _client.ReceiveTimeout = _client.SendTimeout = 10000;
                     Task connect = _client.ConnectAsync(host, port);
@@ -52,18 +56,35 @@ namespace LanHandoff
                         System.Security.Cryptography.X509Certificates.X509Certificate cert,
                         System.Security.Cryptography.X509Certificates.X509Chain chain, SslPolicyErrors errors)
                     {
-                        confirmed = cert != null && verify(PairingWindow.Fingerprint(cert));
+                        fingerprint = cert == null ? null : PairingWindow.Fingerprint(cert);
+                        confirmed = fingerprint != null && (saved != null ? fingerprint == saved.Pin : verify(fingerprint));
                         return confirmed;
                     });
                     ssl.AuthenticateAsClient("LanHandoff", null, SslProtocols.Tls12, false);
                     if (!confirmed) throw new AuthenticationException("Отпечаток не подтверждён.");
                     BinaryReader reader = new BinaryReader(ssl, Encoding.UTF8, true);
                     BinaryWriter writer = new BinaryWriter(ssl, Encoding.UTF8, true);
-                    writer.Write((byte)WireMessage.AuthV2);
-                    writer.Write(Encoding.ASCII.GetBytes(pairingCode));
+                    if (saved == null)
+                    {
+                        writer.Write((byte)WireMessage.Pair);
+                        writer.Write(Encoding.ASCII.GetBytes(pairingCode));
+                        writer.Write(remember);
+                    }
+                    else
+                    {
+                        writer.Write((byte)WireMessage.Resume);
+                        writer.Flush();
+                        writer.Write(DeviceStore.Proof(saved.Secret, reader.ReadBytes(32)));
+                    }
                     writer.Flush();
                     if ((WireMessage)reader.ReadByte() != WireMessage.AuthResult || !reader.ReadBoolean())
                         throw new UnauthorizedAccessException("Код неверен, устарел или ПК занят. Проверьте версию на обоих ПК.");
+                    if (reader.ReadBoolean())
+                    {
+                        byte[] secret = reader.ReadBytes(32);
+                        if (!remember || saved != null || secret.Length != 32) throw new InvalidDataException();
+                        Paired = new Device { Host = host, Port = port, Pin = fingerprint, Secret = secret };
+                    }
                     _channel = new SessionChannel(_client);
                     Task.Run(delegate { Receive(ssl, reader, writer); });
                 }

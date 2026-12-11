@@ -46,7 +46,7 @@ namespace LanHandoff
 
     internal enum WireMessage : byte
     {
-        AuthV2 = 12,
+        Pair = 14, Resume = 15,
         AuthResult = 2,
         MouseMove = 3,
         MouseButton = 4,
@@ -104,7 +104,7 @@ namespace LanHandoff
 
     internal static class CertificateFactory
     {
-        public static X509Certificate2 CreateEphemeral()
+        public static X509Certificate2 CreateEphemeral(int days = 30)
         {
             using (RSA rsa = RSA.Create(2048))
             {
@@ -118,7 +118,7 @@ namespace LanHandoff
                 request.CertificateExtensions.Add(
                     new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
                 DateTimeOffset start = DateTimeOffset.UtcNow.AddMinutes(-5);
-                DateTimeOffset end = start.AddDays(30);
+                DateTimeOffset end = start.AddDays(days);
                 using (X509Certificate2 generated = request.CreateSelfSigned(start, end))
                 {
                     return new X509Certificate2(
@@ -335,6 +335,8 @@ namespace LanHandoff
             _clipboardTimer.Tick += delegate { UpdateTrayStatus(); };
             _clipboardTimer.Start();
             BuildTrayIcon();
+            Shown += delegate { LoadProfile(); };
+            _clipboardTimer.Tick += delegate { AutoTick(); };
             if (startHidden) Shown += delegate { BeginInvoke((Action)HideToTray); };
             FormClosing += OnClosing;
             Resize += delegate { if (WindowState == FormWindowState.Minimized) HideToTray(); };
@@ -345,6 +347,7 @@ namespace LanHandoff
             if (_connecting) return;
             if (_controller != null)
             {
+                _retry = false;
                 StopController();
                 SetStatus("Соединение закрыто. Можно подключиться снова.", false);
                 return;
@@ -357,7 +360,8 @@ namespace LanHandoff
                 return;
             }
             string code = _codeBox.Text.Trim();
-            if (!PairingWindow.ValidCode(code))
+            Device saved = SavedDevice();
+            if (saved == null && !PairingWindow.ValidCode(code))
             {
                 SetStatus("Введите шестизначный код со второго ПК.", true);
                 return;
@@ -382,10 +386,19 @@ namespace LanHandoff
             _controller = client;
             try
             {
-                await client.ConnectAsync(parsed.ToString(), (int)_portBox.Value, code, ConfirmFingerprint);
+                await client.ConnectAsync(parsed.ToString(), (int)_portBox.Value, code, ConfirmFingerprint, _remember.Checked, saved);
                 if (_controller != client || !client.IsConnected) return;
                 _hooks = new InputHookManager(client, SelectedPlacement(), SetStatus);
                 _hooks.Start();
+                _activeDevice = client.Paired ?? saved;
+                if (_activeDevice != null && _store != null)
+                {
+                    _activeDevice.Side = SelectedPlacement();
+                    _store.Receiver = false;
+                    _store.Remember(_activeDevice);
+                    _retry = _store.Automatic;
+                }
+                else _retry = false;
                 _codeBox.Clear();
                 _connectButton.Text = "Отключить";
                 SetStatus("На связи. Переведите курсор через выбранный край.", false);
@@ -435,6 +448,7 @@ namespace LanHandoff
             {
                 _server.Dispose();
                 _server = null;
+                UpdateDiscovery();
                 _startButton.Text = "Начать приём";
                 _controllerMode.Enabled = _targetMode.Enabled = true;
                 SetStatus("Приём остановлен.", false);
@@ -447,11 +461,18 @@ namespace LanHandoff
                 text => ReceiveClipboardText(server.Clipboard, text));
             try
             {
-                server.Start((int)_portBox.Value);
+                server.Start((int)_portBox.Value, false, _remember.Checked ? _store : null);
+                if (_store != null)
+                {
+                    _store.Receiver = true;
+                    _store.ListenPort = (int)_portBox.Value;
+                    _store.Save();
+                }
                 _server = server;
+                UpdateDiscovery();
                 _startButton.Text = "Остановить";
                 _controllerMode.Enabled = _targetMode.Enabled = false;
-                SetStatus("Ожидание подключения. Код действует 5 минут.", false);
+                SetStatus(server.TrustedOnly ? "Ожидание сохранённого ПК." : "Ожидание подключения. Код действует 5 минут.", false);
             }
             catch (Exception ex)
             {
@@ -468,6 +489,7 @@ namespace LanHandoff
             _hooks = null;
             if (_controller != null) _controller.Dispose();
             _controller = null;
+            _activeDevice = null;
             _connectButton.Text = "Подключить";
             _controllerMode.Enabled = true;
             _targetMode.Enabled = true;
@@ -682,6 +704,7 @@ namespace LanHandoff
                 return;
             }
 
+            if (_beacon != null) _beacon.Dispose();
             if (_clipboardTimer != null) _clipboardTimer.Stop();
             if (_trayIcon != null)
             {

@@ -20,7 +20,7 @@ $references = @(
 
 $sources = @('LanHandoff.cs', 'MainForm.Design.cs', 'BrandArtwork.cs',
     'SessionSupport.cs', 'SessionChannel.cs', 'ControllerClient.cs', 'TargetServer.cs',
-    'ControlChannelSelfTest.cs') |
+    'DeviceStore.cs', 'LocalDiscovery.cs', 'Devices.UI.cs', 'ControlChannelSelfTest.cs') |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 
 Add-Type `

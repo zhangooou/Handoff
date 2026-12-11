@@ -62,7 +62,7 @@ namespace LanHandoff
             _layout = Grid();
             _layout.Dock = DockStyle.None;
             _layout.Padding = new Padding(22, 20, 22, 12);
-            Heights(_layout, 132, 86, 348, 32);
+            Heights(_layout, 132, 86, 348, 46, 30);
             _page.Controls.Add(_layout);
             _layout.Controls.Add(BuildHero(), 0, 0);
             _layout.Controls.Add(BuildRolePicker(), 0, 1);
@@ -83,12 +83,13 @@ namespace LanHandoff
 
             Label footer = Copy("TLS 1.2  ·  Используйте только доверенную локальную сеть", 8.5f, Muted);
             footer.TextAlign = ContentAlignment.BottomLeft;
-            _layout.Controls.Add(footer, 0, 3);
+            _layout.Controls.Add(DeviceBar(), 0, 3);
+            _layout.Controls.Add(footer, 0, 4);
             _controllerMode.CheckedChanged += delegate { UpdateMode(); };
             _targetMode.CheckedChanged += delegate { UpdateMode(); };
             UpdateMode();
 
-            ClientSize = new Size(950, 640);
+            ClientSize = new Size(970, 680);
             MinimumSize = new Size(560, 460);
             _viewport.SizeChanged += delegate { ArrangeDashboard(); };
             _page.SizeChanged += delegate { ArrangeDashboard(); };
@@ -400,10 +401,14 @@ namespace LanHandoff
             _clipboardHint.Text = !_clipboardCheck.Checked ? "Только новый текст · до 512 КБ" :
                 clipboard == null ? "Ожидание подключения" :
                 clipboard.Enabled ? "Обмен включён · до 512 КБ" : "Включите на обоих ПК";
+            _find.Enabled = _find.Text != "Ищем…" && !_connecting && _server == null && _controller == null;
+            _remember.Enabled = _store != null && !_connecting && _server == null && _controller == null;
+            _options.Enabled = _store != null && !_connecting;
             string code = listenerOn ? _server.PairingCode : null;
             _pairingCode.Text = code ?? NoCode;
             if (!listenerOn) _receiveHint.Text = "Код сопряжения появится после запуска приёма.";
-            else if (_server.IsClientConnected) _receiveHint.Text = "Подключено. При разрыве связи появится новый код.";
+            else if (_server.IsClientConnected) _receiveHint.Text = "Управление подключено. Чтобы завершить сеанс, остановите приём.";
+            else if (_server.TrustedOnly) _receiveHint.Text = "Приём только для сохранённого ПК. Для новой пары остановите приём и забудьте прежнюю в настройках.";
             else if (code == null)
             {
                 _stateLabel.Text = "●  Нужен новый код";

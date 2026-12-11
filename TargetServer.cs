@@ -26,6 +26,8 @@ namespace LanHandoff
         private TcpListener _listener;
         private X509Certificate2 _certificate;
         private PairingWindow _pairing;
+        private DeviceStore _store;
+        public bool TrustedOnly { get; private set; }
         private volatile SessionChannel _channel;
         private volatile bool _running;
         private int _returnEdge;
@@ -39,7 +41,7 @@ namespace LanHandoff
 
         public bool IsRunning { get { return _running; } }
         public string Fingerprint { get; private set; }
-        public string PairingCode { get { lock (_gate) return _pairing == null ? null : _pairing.Code; } }
+        public string PairingCode { get { lock (_gate) return TrustedOnly || _pairing == null ? null : _pairing.Code; } }
         public bool IsClientConnected { get { return Clipboard != null; } }
         public ClipboardSession Clipboard
         {
@@ -50,9 +52,11 @@ namespace LanHandoff
             }
         }
 
-        public int Start(int port, bool loopbackOnly = false)
+        public int Start(int port, bool loopbackOnly = false, DeviceStore store = null)
         {
-            _certificate = CertificateFactory.CreateEphemeral();
+            _store = store;
+            _certificate = store == null ? CertificateFactory.CreateEphemeral() : store.Identity();
+            TrustedOnly = store != null && store.HasController;
             Fingerprint = PairingWindow.Fingerprint(_certificate);
             _listener = new TcpListener(loopbackOnly ? IPAddress.Loopback : IPAddress.Any, port);
             _listener.Start(4);
@@ -71,7 +75,7 @@ namespace LanHandoff
                     TcpClient client = _listener.AcceptTcpClient();
                     lock (_gate)
                     {
-                        if (!_running || _pending.Count >= 4 || _channel != null || _pairing.Code == null)
+                        if (!_running || _pending.Count >= 4 || _channel != null || (!TrustedOnly && _pairing.Code == null))
                         {
                             client.Close();
                             continue;
@@ -105,23 +109,50 @@ namespace LanHandoff
                         ssl.AuthenticateAsServer(_certificate, false, SslProtocols.Tls12, false);
                         BinaryReader reader = new BinaryReader(ssl, Encoding.UTF8, true);
                         BinaryWriter writer = new BinaryWriter(ssl, Encoding.UTF8, true);
-                        bool compatible = (WireMessage)reader.ReadByte() == WireMessage.AuthV2;
-                        string code = compatible ? Encoding.ASCII.GetString(reader.ReadBytes(6)) : null;
+                        WireMessage mode = (WireMessage)reader.ReadByte();
+                        bool compatible = mode == WireMessage.Pair || mode == WireMessage.Resume;
+                        bool resume = mode == WireMessage.Resume;
+                        string code = null;
+                        bool remember = false;
+                        byte[] proof = null, nonce = null, issued = null;
+                        if (resume)
+                        {
+                            nonce = DeviceStore.RandomBytes();
+                            writer.Write(nonce);
+                            writer.Flush();
+                            proof = reader.ReadBytes(32);
+                        }
+                        else if (compatible)
+                        {
+                            code = Encoding.ASCII.GetString(reader.ReadBytes(6));
+                            remember = reader.ReadBoolean();
+                        }
                         lock (_gate)
                         {
-                            if (_running && _channel == null && _pairing.Accept(code))
+                            if (_running && _channel == null && compatible &&
+                                (resume ? TrustedOnly && _store.Verify(nonce, proof) : !TrustedOnly && _pairing.Accept(code)))
                             {
+                                if (!resume && remember && _store != null)
+                                {
+                                    issued = _store.Issue();
+                                    TrustedOnly = true;
+                                }
                                 session = new SessionChannel(client);
                                 _channel = session;
                             }
                         }
                         writer.Write((byte)WireMessage.AuthResult);
                         writer.Write(session != null);
+                        if (session != null)
+                        {
+                            writer.Write(issued != null);
+                            if (issued != null) writer.Write(issued);
+                        }
                         writer.Flush();
                         if (session == null)
                         {
                             if (_running && _channel == null)
-                                _status(compatible ? "Код неверен или устарел." : "Обновите оба ПК до версии 1.4.", true);
+                                _status(compatible ? "Код неверен или устарел." : "Обновите оба ПК до одной версии.", true);
                             return;
                         }
                         _status("Подключено. Ожидание перехода курсора.", false);

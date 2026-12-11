@@ -1,0 +1,171 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+
+namespace LanHandoff
+{
+    internal sealed class Device
+    {
+        public string Host;
+        public int Port;
+        public string Pin;
+        public byte[] Secret;
+        public PeerPlacement Side;
+        public override string ToString() { return Host + "  ·  " + Port; }
+    }
+
+    // The settings and keys are encrypted for the current Windows user. No PINs are stored.
+    internal sealed class DeviceStore
+    {
+        private readonly string _path;
+        private byte[] _certificate;
+        private byte[] _allowed;
+        public readonly List<Device> Devices = new List<Device>();
+        public bool Automatic, Receiver, Game, Fullscreen, Discoverable;
+        public int ListenPort = 24800;
+        public string Preferred = "";
+        public bool HasController { get { lock (this) return _allowed != null; } }
+
+        public DeviceStore(string directory)
+        {
+            _path = Path.Combine(directory, "devices-v3.bin");
+            if (!File.Exists(_path)) return;
+            byte[] bytes = ProtectedData.Unprotect(File.ReadAllBytes(_path), null, DataProtectionScope.CurrentUser);
+            using (BinaryReader r = new BinaryReader(new MemoryStream(bytes)))
+            {
+                if (r.ReadInt32() != 3) throw new InvalidDataException("Версия профиля не поддерживается.");
+                Automatic = r.ReadBoolean(); Receiver = r.ReadBoolean(); Game = r.ReadBoolean();
+                Fullscreen = r.ReadBoolean(); Discoverable = r.ReadBoolean();
+                ListenPort = r.ReadInt32(); Preferred = r.ReadString();
+                _certificate = Blob(r,65536);
+                _allowed = Blob(r,32);
+                int count = r.ReadInt32();
+                if (count < 0 || count > 32) throw new InvalidDataException();
+                for (int i = 0; i < count; i++)
+                    Devices.Add(new Device { Host = r.ReadString(), Port = r.ReadInt32(), Pin = r.ReadString(),
+                        Secret = Blob(r,32), Side = (PeerPlacement)r.ReadInt32() });
+            }
+        }
+
+        private static byte[] Blob(BinaryReader r, int max)
+        {
+            int n = r.ReadInt32();
+            if (n == 0) return null;
+            if (n < 0 || n > max) throw new InvalidDataException();
+            byte[] data = r.ReadBytes(n);
+            if (data.Length != n) throw new EndOfStreamException();
+            return data;
+        }
+
+        private static void Blob(BinaryWriter w, byte[] bytes)
+        {
+            w.Write(bytes == null ? 0 : bytes.Length);
+            if (bytes != null) w.Write(bytes);
+        }
+
+        public void Save()
+        {
+            lock (this)
+            using (MemoryStream stream = new MemoryStream())
+            using (BinaryWriter w = new BinaryWriter(stream))
+            {
+                w.Write(3);
+                w.Write(Automatic); w.Write(Receiver); w.Write(Game); w.Write(Fullscreen); w.Write(Discoverable);
+                w.Write(ListenPort); w.Write(Preferred);
+                Blob(w, _certificate); Blob(w, _allowed); w.Write(Devices.Count);
+                foreach (Device d in Devices)
+                {
+                    w.Write(d.Host); w.Write(d.Port); w.Write(d.Pin); Blob(w,d.Secret); w.Write((int)d.Side);
+                }
+                w.Flush();
+                byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
+                Directory.CreateDirectory(Path.GetDirectoryName(_path));
+                string temp = _path + "." + Guid.NewGuid().ToString("N");
+                File.WriteAllBytes(temp, bytes);
+                if (File.Exists(_path)) File.Replace(temp, _path, null);
+                else File.Move(temp, _path);
+            }
+        }
+
+        public X509Certificate2 Identity()
+        {
+            lock (this)
+            {
+                if (_certificate != null)
+                {
+                    var cert = new X509Certificate2(_certificate, (string)null, X509KeyStorageFlags.UserKeySet);
+                    if (cert.NotAfter > DateTime.Now.AddDays(1)) return cert;
+                    cert.Dispose();
+                    _allowed = null;
+                }
+                var fresh = CertificateFactory.CreateEphemeral(365);
+                _certificate = fresh.Export(X509ContentType.Pfx);
+                Save();
+                return fresh;
+            }
+        }
+
+        public void Forget()
+        {
+            lock (this)
+            {
+                _allowed = _certificate = null;
+                Automatic = false; Preferred = "";
+                Devices.Clear();
+                Save();
+            }
+        }
+
+        public void Remember(Device d)
+        {
+            lock (this)
+            {
+                Devices.RemoveAll(item => item.Pin == d.Pin || (item.Host == d.Host && item.Port == d.Port));
+                if (Devices.Count >= 32) Devices.RemoveAt(0);
+                Devices.Add(d); Preferred = d.Pin;
+                Save();
+            }
+        }
+
+        public byte[] Issue()
+        {
+            lock (this)
+            {
+                byte[] next = RandomBytes();
+                byte[] previous = _allowed;
+                _allowed = next;
+                try { Save(); }
+                catch { _allowed = previous; throw; }
+                return next;
+            }
+        }
+
+        public static byte[] RandomBytes()
+        {
+            byte[] bytes = new byte[32];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+            return bytes;
+        }
+
+        public static byte[] Proof(byte[] secret, byte[] nonce)
+        {
+            if (nonce.Length != 32 || secret.Length != 32) throw new InvalidDataException();
+            using (var mac = new HMACSHA256(secret)) return mac.ComputeHash(nonce);
+        }
+
+        public bool Verify(byte[] nonce, byte[] response)
+        {
+            lock (this)
+            {
+                if (_allowed == null || response.Length != 32) return false;
+                byte[] expected = Proof(_allowed, nonce);
+                int mismatch = 0;
+                for (int i = 0; i < 32; i++) mismatch |= response[i] ^ expected[i];
+                return mismatch == 0;
+            }
+        }
+    }
+}

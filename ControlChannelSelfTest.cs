@@ -25,6 +25,7 @@ namespace LanHandoff
                 TestClipboard();
                 if (!localOnly)
                 {
+                    TestTrust();
                     TestExchange();
                     TestSilentPeer();
                 }
@@ -124,6 +125,45 @@ namespace LanHandoff
                 try { WireProtocol.WriteClipboardText(writer, text + "a"); }
                 catch (InvalidDataException) { return; }
                 throw new InvalidOperationException("oversized clipboard");
+            }
+        }
+
+        private static void TestTrust()
+        {
+            IPAddress ip = IPAddress.Parse("192.168.1.12");
+            Check(LocalDiscovery.Parse(ip, System.Text.Encoding.ASCII.GetBytes("LanHandoff/3 24800")).Port == 24800, "discovery");
+            Check(LocalDiscovery.Parse(ip, new byte[1024]) == null, "reject invalid beacon");
+            string root = Path.Combine(Path.GetTempPath(), "LanHandoff-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                DeviceStore store = new DeviceStore(root);
+                using (var receiver = new TargetServer(delegate { }, delegate { }))
+                using (var client = new ControllerClient(delegate { }, delegate { }, delegate { }))
+                {
+                    int port = receiver.Start(0, true, store);
+                    client.ConnectAsync("127.0.0.1", port, receiver.PairingCode, fp => fp == receiver.Fingerprint, true).GetAwaiter().GetResult();
+                    Check(client.Paired != null && receiver.TrustedOnly && store.HasController, "saved pair");
+                    store.Remember(client.Paired);
+                }
+                store = new DeviceStore(root);
+                Device device = store.Devices[0];
+                byte[] nonce = DeviceStore.RandomBytes();
+                Check(!store.Verify(DeviceStore.RandomBytes(), DeviceStore.Proof(device.Secret, nonce)), "reject replay");
+                using (var receiver = new TargetServer(delegate { }, delegate { }))
+                using (var client = new ControllerClient(delegate { }, delegate { }, delegate { }))
+                {
+                    int port = receiver.Start(0, true, store);
+                    Check(receiver.TrustedOnly && receiver.PairingCode == null, "no PIN fallback");
+                    client.ConnectAsync("127.0.0.1", port, null, fp => false, true, device).GetAwaiter().GetResult();
+                    Check(client.IsConnected && receiver.IsClientConnected, "trusted reconnect after restart");
+                }
+                store.Forget();
+                Check(!new DeviceStore(root).HasController && !store.Verify(nonce, DeviceStore.Proof(device.Secret, nonce)), "revoke trust");
+            }
+            finally
+            {
+                File.Delete(Path.Combine(root, "devices-v3.bin"));
+                if (Directory.Exists(root)) Directory.Delete(root);
             }
         }
 
