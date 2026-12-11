@@ -18,7 +18,9 @@ $references = @(
     'System.Security.dll'
 )
 
-$sources = @('LanHandoff.cs', 'MainForm.Design.cs', 'BrandArtwork.cs') |
+$sources = @('LanHandoff.cs', 'MainForm.Design.cs', 'BrandArtwork.cs',
+    'SessionSupport.cs', 'SessionChannel.cs', 'ControllerClient.cs', 'TargetServer.cs',
+    'ControlChannelSelfTest.cs') |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 
 Add-Type `

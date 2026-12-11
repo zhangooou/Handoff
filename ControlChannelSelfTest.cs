@@ -1,0 +1,196 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace LanHandoff
+{
+    internal static class ControlChannelSelfTest
+    {
+        private static void Check(bool ok, string test)
+        {
+            if (!ok) throw new InvalidOperationException(test);
+        }
+
+        public static bool Run(bool localOnly)
+        {
+            try
+            {
+                TestPackets();
+                TestGeometry();
+                TestPairing();
+                TestClipboard();
+                if (!localOnly)
+                {
+                    TestExchange();
+                    TestSilentPeer();
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "LanHandoff-control-self-test.log"), ex.ToString()); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                return false;
+            }
+        }
+
+        private static void TestPackets()
+        {
+            PacketQueue queue = new PacketQueue();
+            queue.Add(new InputPacket { Type = WireMessage.MouseMove, A = 4, B = 3 });
+            queue.Add(new InputPacket { Type = WireMessage.MouseMove, A = 6, B = -3 });
+            queue.Add(new InputPacket { Type = WireMessage.MouseButton, A = 1, Down = true });
+            queue.Add(new InputPacket { Type = WireMessage.MouseMove, A = 20 });
+            queue.Add(new InputPacket { Type = WireMessage.Key, A = 17, Down = false });
+            queue.Add(new InputPacket { Type = WireMessage.MouseMove, B = 8 });
+            using (MemoryStream stream = new MemoryStream())
+            {
+                BinaryWriter writer = new BinaryWriter(stream);
+                InputPacket packet;
+                while ((packet = queue.Take(0)) != null) SessionChannel.WritePacket(writer, packet);
+                stream.Position = 0;
+                BinaryReader reader = new BinaryReader(stream);
+                Check((WireMessage)reader.ReadByte() == WireMessage.MouseMove && reader.ReadInt32() == 10 &&
+                    reader.ReadInt32() == 0, "move before click");
+                Check((WireMessage)reader.ReadByte() == WireMessage.MouseButton && reader.ReadInt32() == 1 &&
+                    reader.ReadBoolean(), "click");
+                Check((WireMessage)reader.ReadByte() == WireMessage.MouseMove && reader.ReadInt32() == 20 &&
+                    reader.ReadInt32() == 0, "move after click");
+                Check((WireMessage)reader.ReadByte() == WireMessage.Key && reader.ReadInt32() == 17 &&
+                    !reader.ReadBoolean(), "release");
+                Check((WireMessage)reader.ReadByte() == WireMessage.MouseMove && reader.ReadInt32() == 0 &&
+                    reader.ReadInt32() == 8 && stream.Position == stream.Length, "move after key");
+            }
+            queue.Close();
+            queue.Add(new InputPacket { Type = WireMessage.Key });
+            Check(queue.Take(0) == null, "closed queue");
+        }
+
+        private static void TestGeometry()
+        {
+            Rectangle from = new Rectangle(-2560, -420, 2560, 1440);
+            Rectangle to = new Rectangle(0, 0, 1920, 1080);
+            Point start = new Point(from.Left + 768, from.Top + 432);
+            Rectangle[] monitors = { from, to };
+            Check(!ScreenEdge.IsExterior(to, 0, new Point(0, 300), monitors), "internal seam");
+            Check(ScreenEdge.IsExterior(to, 0, new Point(0, 1050), monitors), "partially exposed edge");
+            Check(ScreenEdge.DesktopEntry(to, 0, 0, monitors) == new Point(-2557, 0), "outer entry");
+            for (int edge = 0; edge < 4; edge++)
+            {
+                int position = ScreenEdge.Position(from, edge, start);
+                Point entry = ScreenEdge.Entry(to, edge ^ 1, position);
+                Check(to.Contains(entry) && (edge < 2 ? entry.Y == 324 : entry.X == 576), "edge transfer");
+                Point back = ScreenEdge.Entry(from, edge, ScreenEdge.Position(to, edge ^ 1, entry));
+                Check(from.Contains(back) && (edge < 2 ? back.Y == start.Y : back.X == start.X), "return position");
+            }
+        }
+
+        private static void TestPairing()
+        {
+            PairingWindow window = new PairingWindow();
+            Check(window.IsOpen(299) && !window.IsOpen(300), "expiry");
+            string code = window.Code;
+            Check(!PairingWindow.ValidCode("12345a") && window.Accept(code) && !window.Accept(code), "one time use");
+            window = new PairingWindow();
+            string wrong = window.Code == "000000" ? "111111" : "000000";
+            for (int i = 0; i < 5; i++) Check(!window.Accept(wrong), "wrong code");
+            Check(window.Code == null, "attempt limit");
+        }
+
+        private static void TestClipboard()
+        {
+            ClipboardSession session = new ClipboardSession(delegate { });
+            session.SetLocal(true);
+            Check(!session.Enabled, "single-sided clipboard consent");
+            session.SetPeer(true);
+            session.MarkHandled(42);
+            Check(!session.HasChange(42) && session.HasChange(43), "no initial send");
+            session.MarkHandled(43);
+            Check(!session.HasChange(43), "no echo");
+            session.SetPeer(false);
+            Check(!session.HasChange(44), "clipboard consent revoked");
+            string text = new string('ы', WireProtocol.MaxClipboardBytes / 2);
+            using (MemoryStream stream = new MemoryStream())
+            {
+                BinaryWriter writer = new BinaryWriter(stream);
+                WireProtocol.WriteClipboardText(writer, text);
+                stream.Position = 0;
+                Check(WireProtocol.ReadClipboardText(new BinaryReader(stream)) == text, "512 KiB roundtrip");
+                try { WireProtocol.WriteClipboardText(writer, text + "a"); }
+                catch (InvalidDataException) { return; }
+                throw new InvalidOperationException("oversized clipboard");
+            }
+        }
+
+        private static void TestExchange()
+        {
+            using (ManualResetEventSlim sent = new ManualResetEventSlim())
+            using (ManualResetEventSlim reply = new ManualResetEventSlim())
+            using (ManualResetEventSlim lost = new ManualResetEventSlim())
+            using (TargetServer server = new TargetServer(delegate { }, text => { if (text == "Привет") sent.Set(); }))
+            {
+                int port = server.Start(0, true);
+                string code = server.PairingCode;
+                using (ControllerClient rejected = new ControllerClient(delegate { }, delegate { }, delegate { }))
+                {
+                    bool refused = false;
+                    try { rejected.ConnectAsync("127.0.0.1", port, code, fp => false).GetAwaiter().GetResult(); }
+                    catch (System.Security.Authentication.AuthenticationException) { refused = true; }
+                    Check(refused && !server.IsClientConnected && code == server.PairingCode, "certificate refusal");
+                }
+                using (ControllerClient client = new ControllerClient(delegate { },
+                    text => { if (text == "reply") reply.Set(); }, delegate { lost.Set(); }))
+                {
+                    client.ConnectAsync("127.0.0.1", port, code, fp => fp == server.Fingerprint).GetAwaiter().GetResult();
+                    Check(server.PairingCode == null && server.IsClientConnected, "authenticated");
+                    Check(!lost.Wait(SessionChannel.TimeoutMs + 500), "idle heartbeat");
+                    client.Clipboard.SetLocal(true);
+                    client.SendClipboardText("Привет");
+                    Check(!sent.Wait(200), "clipboard disabled at peer");
+                    server.Clipboard.SetLocal(true);
+                    Check(SpinWait.SpinUntil(() => client.Clipboard.Enabled && server.Clipboard.Enabled, 3000), "mutual consent");
+                    client.SendClipboardText("Привет");
+                    Check(sent.Wait(3000), "controller to target");
+                    server.SendClipboardText("reply", server.Clipboard);
+                    Check(reply.Wait(3000), "target to controller");
+                    client.Dispose();
+                    Check(SpinWait.SpinUntil(() => server.PairingCode != null, 3000), "fresh pairing window");
+                }
+                using (ControllerClient next = new ControllerClient(delegate { }, delegate { }, delegate { lost.Set(); }))
+                {
+                    next.ConnectAsync("127.0.0.1", port, server.PairingCode, fp => fp == server.Fingerprint).GetAwaiter().GetResult();
+                    Check(!next.Clipboard.Enabled && !server.Clipboard.Enabled, "fresh clipboard state");
+                    server.Stop();
+                    Check(lost.Wait(3000) && !next.IsConnected, "disconnect callback");
+                }
+            }
+        }
+
+        private static void TestSilentPeer()
+        {
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                using (TcpClient client = new TcpClient("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port))
+                using (TcpClient silent = listener.AcceptTcpClient())
+                using (SessionChannel channel = new SessionChannel(client))
+                {
+                    NetworkStream stream = client.GetStream();
+                    Task run = Task.Run(delegate
+                    {
+                        try { channel.Run(new BinaryReader(stream), new BinaryWriter(stream), delegate { }); }
+                        catch (IOException) { }
+                    });
+                    Check(run.Wait(SessionChannel.TimeoutMs + 3000) && !channel.IsOpen, "silent peer timeout");
+                }
+            }
+            finally { listener.Stop(); }
+        }
+    }
+}

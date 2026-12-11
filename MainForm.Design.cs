@@ -38,6 +38,7 @@ namespace LanHandoff
         private ActionButton _connectButton, _startButton;
         private Label _localIp, _pairingCode, _statusLabel, _stateLabel;
         private CheckBox _clipboardCheck;
+        private Label _clipboardHint;
         private ToolTip _toolTips;
         private Icon _brandIcon;
         private bool _connecting, _statusError;
@@ -215,12 +216,13 @@ namespace LanHandoff
             clipboard.Controls.Add(Copy("БУФЕР ОБМЕНА", 8f, Muted, true));
             _clipboardCheck = new CheckBox
             {
-                Text = "Синхронизировать текст", Checked = true, Dock = DockStyle.Fill,
+                Text = "Синхронизировать текст", Checked = false, Dock = DockStyle.Fill,
                 Margin = Padding.Empty, ForeColor = Ink, Font = new Font("Segoe UI", 9.5f), Cursor = Cursors.Hand
             };
-            _clipboardCheck.CheckedChanged += delegate { CaptureClipboardBaseline(); };
+            _clipboardCheck.CheckedChanged += delegate { UpdateTrayStatus(); };
             clipboard.Controls.Add(_clipboardCheck);
-            clipboard.Controls.Add(Copy("Только текст · до 512 КБ", 8.5f, Muted));
+            _clipboardHint = Copy("Только новый текст · до 512 КБ", 8.5f, Muted);
+            clipboard.Controls.Add(_clipboardHint);
 
             var shortcut = SidebarCard(sidebar, 2, 0, 19, 35);
             shortcut.Controls.Add(Copy("БЫСТРЫЙ ВОЗВРАТ", 8f, Muted, true));
@@ -394,8 +396,21 @@ namespace LanHandoff
             _receivePortBox.Enabled = _portBox.Enabled;
             _ipBox.ReadOnly = _codeBox.ReadOnly = _connecting || controllerLive;
             foreach (RadioButton option in _placementButtons) option.Enabled = !_connecting && !controllerLive;
-            _receiveHint.Text = listenerOn ? "Введите этот код и IPv4-адрес на основном компьютере." :
-                "Код сопряжения появится после запуска приёма.";
+            ClipboardSession clipboard = CurrentClipboard;
+            _clipboardHint.Text = !_clipboardCheck.Checked ? "Только новый текст · до 512 КБ" :
+                clipboard == null ? "Ожидание подключения" :
+                clipboard.Enabled ? "Обмен включён · до 512 КБ" : "Включите на обоих ПК";
+            string code = listenerOn ? _server.PairingCode : null;
+            _pairingCode.Text = code ?? NoCode;
+            if (!listenerOn) _receiveHint.Text = "Код сопряжения появится после запуска приёма.";
+            else if (_server.IsClientConnected) _receiveHint.Text = "Подключено. При разрыве связи появится новый код.";
+            else if (code == null)
+            {
+                _stateLabel.Text = "●  Нужен новый код";
+                _stateLabel.ForeColor = ErrorInk;
+                _receiveHint.Text = "Код истёк или исчерпаны 5 попыток. Остановите и снова запустите приём.";
+            }
+            else _receiveHint.Text = "Сверьте отпечаток на основном ПК перед подключением.\n" + _server.Fingerprint;
             UpdateActionCaptions();
         }
 

@@ -1,0 +1,15 @@
+name: Windows self-tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run loopback tests
+        shell: powershell
+        run: .\test.ps1

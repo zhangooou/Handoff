@@ -1,18 +1,14 @@
 using System;
-using System.Collections.Concurrent;
 using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LanHandoff
@@ -23,9 +19,9 @@ namespace LanHandoff
         private static void Main(string[] args)
         {
             if (args != null && args.Length == 1 &&
-                (args[0] == "--self-test-control-channel" || args[0] == "--self-test-dual-channel"))
+                (args[0] == "--self-test-local" || args[0] == "--self-test-control-channel" || args[0] == "--self-test-dual-channel"))
             {
-                Environment.ExitCode = ControlChannelSelfTest.Run() ? 0 : 1;
+                Environment.ExitCode = ControlChannelSelfTest.Run(args[0] == "--self-test-local") ? 0 : 1;
                 return;
             }
             bool firstInstance;
@@ -50,7 +46,7 @@ namespace LanHandoff
 
     internal enum WireMessage : byte
     {
-        Auth = 1,
+        AuthV2 = 12,
         AuthResult = 2,
         MouseMove = 3,
         MouseButton = 4,
@@ -60,7 +56,8 @@ namespace LanHandoff
         ReleaseAll = 8,
         Ping = 9,
         SetReturnEdge = 10,
-        ClipboardText = 11
+        ClipboardText = 11,
+        ClipboardEnabled = 13
     }
 
     internal enum PeerPlacement
@@ -133,660 +130,6 @@ namespace LanHandoff
         }
     }
 
-    internal static class ControlChannelSelfTest
-    {
-        public static bool Run()
-        {
-            TargetServer server = null;
-            ControllerClient controller = null;
-            ManualResetEventSlim targetControlReceived = new ManualResetEventSlim(false);
-            ManualResetEventSlim controllerControlReceived = new ManualResetEventSlim(false);
-            try
-            {
-                int port;
-                TcpListener probe = new TcpListener(IPAddress.Loopback, 0);
-                probe.Start();
-                try { port = ((IPEndPoint)probe.LocalEndpoint).Port; }
-                finally { probe.Stop(); }
-
-                server = new TargetServer(
-                    delegate { },
-                    delegate(string text) { if (text == "control-to-target") targetControlReceived.Set(); });
-                server.Start(port);
-
-                controller = new ControllerClient(
-                    delegate { },
-                    delegate { },
-                    delegate(string text) { if (text == "control-to-controller") controllerControlReceived.Set(); });
-                Task connect = controller.ConnectAsync("127.0.0.1", port, server.PairingCode);
-                if (!connect.Wait(10000)) throw new TimeoutException("Connection timed out.");
-                if (connect.IsFaulted) throw connect.Exception;
-
-                controller.SendClipboardText("control-to-target");
-                if (!targetControlReceived.Wait(3000))
-                    throw new TimeoutException("Controller-to-target clipboard timed out.");
-                if (!controller.IsConnected || !server.IsClientConnected)
-                    throw new InvalidOperationException("Connection closed after controller-to-target clipboard.");
-
-                server.SendClipboardText("control-to-controller");
-                if (!controllerControlReceived.Wait(3000))
-                    throw new TimeoutException("Target-to-controller clipboard timed out.");
-                return controller.IsConnected && server.IsClientConnected;
-            }
-            catch (Exception ex)
-            {
-                try
-                {
-                    File.WriteAllText(Path.Combine(Path.GetTempPath(), "LanHandoff-control-self-test.log"), ex.ToString());
-                }
-                catch { }
-                return false;
-            }
-            finally
-            {
-                if (controller != null) controller.Dispose();
-                if (server != null) server.Dispose();
-                targetControlReceived.Dispose();
-                controllerControlReceived.Dispose();
-            }
-        }
-    }
-
-    internal sealed class TargetServer : IDisposable
-    {
-        private readonly Action<string, bool> _status;
-        private readonly Action<string> _clipboardReceived;
-        private readonly object _writeLock = new object();
-        private readonly object _connectionLock = new object();
-        private TcpListener _listener;
-        private TcpClient _controlClient;
-        private SslStream _controlSsl;
-        private BinaryWriter _controlWriter;
-        private CancellationTokenSource _cancel;
-        private X509Certificate2 _certificate;
-        private Thread _thread;
-        private int _returnEdge;
-        private volatile bool _clientAuthenticated;
-
-        public string PairingCode { get; private set; }
-        public bool IsRunning { get { return _listener != null; } }
-        public bool IsClientConnected { get { return _clientAuthenticated; } }
-
-        public TargetServer(Action<string, bool> status, Action<string> clipboardReceived)
-        {
-            _status = status;
-            _clipboardReceived = clipboardReceived;
-        }
-
-        public void Start(int port)
-        {
-            if (IsRunning) return;
-            PairingCode = CreatePairingCode();
-            _certificate = CertificateFactory.CreateEphemeral();
-            _cancel = new CancellationTokenSource();
-            _listener = new TcpListener(IPAddress.Any, port);
-            _listener.Start(1);
-            _thread = new Thread(delegate() { Run(port); });
-            _thread.IsBackground = true;
-            _thread.Name = "LanHandoff target";
-            _thread.Start();
-        }
-
-        private void Run(int port)
-        {
-            Report("Ожидание подключения на порту " + port + ".", false);
-            while (_cancel != null && !_cancel.IsCancellationRequested)
-            {
-                try
-                {
-                    TcpClient acceptedClient = _listener.AcceptTcpClient();
-                    acceptedClient.NoDelay = true;
-                    Task.Run(delegate { HandleConnection(acceptedClient); });
-                }
-                catch (SocketException)
-                {
-                    if (_cancel != null && !_cancel.IsCancellationRequested)
-                        Report("Сетевое соединение прервано.", true);
-                }
-                catch (Exception ex)
-                {
-                    if (_cancel != null && !_cancel.IsCancellationRequested)
-                        Report("Ошибка приёма: " + ex.Message, true);
-                }
-            }
-        }
-
-        private void HandleConnection(TcpClient client)
-        {
-            bool controlChannel = false;
-            try
-            {
-                Report("Компьютер найден. Устанавливается защищённое соединение…", false);
-                using (client)
-                using (NetworkStream network = client.GetStream())
-                using (SslStream ssl = new SslStream(network, false))
-                {
-                    ssl.AuthenticateAsServer(_certificate, false, SslProtocols.Tls12, false);
-                    using (BinaryReader reader = new BinaryReader(ssl, Encoding.UTF8, true))
-                    using (BinaryWriter writer = new BinaryWriter(ssl, Encoding.UTF8, true))
-                    {
-                        WireMessage first = (WireMessage)reader.ReadByte();
-                        string supplied = first == WireMessage.Auth ? reader.ReadString() : string.Empty;
-                        bool accepted = SlowEquals(PairingCode, supplied);
-                        lock (_connectionLock)
-                        {
-                            accepted = accepted && !_clientAuthenticated;
-                            if (accepted)
-                            {
-                                _controlClient = client;
-                                _controlSsl = ssl;
-                                _controlWriter = writer;
-                                _clientAuthenticated = true;
-                                controlChannel = true;
-                            }
-                        }
-
-                        WriteAuthResult(writer, accepted);
-                        if (!accepted)
-                        {
-                            Report("Отклонено: неверный код или лишнее соединение.", true);
-                            return;
-                        }
-
-                        Report("Подключено. Этот компьютер принимает мышь, клавиатуру и текстовый буфер.", false);
-                        ReadInputLoop(reader);
-                    }
-                }
-            }
-            catch (AuthenticationException ex)
-            {
-                if (_cancel != null && !_cancel.IsCancellationRequested)
-                    Report("Ошибка TLS: " + ex.Message, true);
-            }
-            catch (IOException)
-            {
-                if (_cancel != null && !_cancel.IsCancellationRequested)
-                    Report("Основной компьютер отключился.", true);
-            }
-            catch (Exception ex)
-            {
-                if (_cancel != null && !_cancel.IsCancellationRequested)
-                    Report("Ошибка управления: " + ex.Message, true);
-            }
-            finally
-            {
-                if (controlChannel)
-                {
-                    _clientAuthenticated = false;
-                    ReleaseAllKeys();
-                    CloseControlChannel(client);
-                }
-            }
-        }
-
-        private void ReadInputLoop(BinaryReader reader)
-        {
-            while (_cancel != null && !_cancel.IsCancellationRequested)
-            {
-                WireMessage type = (WireMessage)reader.ReadByte();
-                switch (type)
-                {
-                    case WireMessage.MouseMove:
-                        ApplyMouseMove(reader.ReadInt32(), reader.ReadInt32());
-                        break;
-                    case WireMessage.MouseButton:
-                        ApplyMouseButton(reader.ReadInt32(), reader.ReadBoolean());
-                        break;
-                    case WireMessage.MouseWheel:
-                        ApplyMouseWheel(reader.ReadInt32());
-                        break;
-                    case WireMessage.Key:
-                        ApplyKey(reader.ReadInt32(), reader.ReadBoolean());
-                        break;
-                    case WireMessage.ReleaseAll:
-                        ReleaseAllKeys();
-                        break;
-                    case WireMessage.Ping:
-                        break;
-                    case WireMessage.SetReturnEdge:
-                        _returnEdge = reader.ReadInt32();
-                        PrepareRemoteCursor();
-                        break;
-                    case WireMessage.ClipboardText:
-                        string clipboardText = WireProtocol.ReadClipboardText(reader);
-                        if (_clipboardReceived != null) _clipboardReceived(clipboardText);
-                        break;
-                    default:
-                        throw new InvalidDataException("Неизвестное сетевое сообщение.");
-                }
-            }
-        }
-
-        private void ApplyMouseMove(int dx, int dy)
-        {
-            NativeMethods.POINT point;
-            NativeMethods.GetCursorPos(out point);
-            Rectangle area = SystemInformation.VirtualScreen;
-            int nextX = point.X + dx;
-            int nextY = point.Y + dy;
-
-            bool shouldReturn =
-                (_returnEdge == 0 && dx < 0 && nextX <= area.Left) ||
-                (_returnEdge == 1 && dx > 0 && nextX >= area.Right - 1) ||
-                (_returnEdge == 2 && dy < 0 && nextY <= area.Top) ||
-                (_returnEdge == 3 && dy > 0 && nextY >= area.Bottom - 1);
-
-            if (shouldReturn)
-            {
-                if (_returnEdge == 0) nextX = area.Left + 1;
-                if (_returnEdge == 1) nextX = area.Right - 2;
-                if (_returnEdge == 2) nextY = area.Top + 1;
-                if (_returnEdge == 3) nextY = area.Bottom - 2;
-                NativeMethods.SetCursorPos(
-                    Math.Max(area.Left, Math.Min(area.Right - 1, nextX)),
-                    Math.Max(area.Top, Math.Min(area.Bottom - 1, nextY)));
-                SendReturnControl();
-                return;
-            }
-
-            nextX = Math.Max(area.Left, Math.Min(area.Right - 1, nextX));
-            nextY = Math.Max(area.Top, Math.Min(area.Bottom - 1, nextY));
-            NativeMethods.SetCursorPos(nextX, nextY);
-        }
-
-        private void PrepareRemoteCursor()
-        {
-            Rectangle area = SystemInformation.VirtualScreen;
-            int x = area.Left + area.Width / 2;
-            int y = area.Top + area.Height / 2;
-            if (_returnEdge == 0) x = area.Left + 3;
-            if (_returnEdge == 1) x = area.Right - 4;
-            if (_returnEdge == 2) y = area.Top + 3;
-            if (_returnEdge == 3) y = area.Bottom - 4;
-            NativeMethods.SetCursorPos(x, y);
-        }
-
-        private void ApplyMouseButton(int button, bool down)
-        {
-            uint flag = 0;
-            if (button == 1) flag = down ? NativeMethods.MOUSEEVENTF_LEFTDOWN : NativeMethods.MOUSEEVENTF_LEFTUP;
-            if (button == 2) flag = down ? NativeMethods.MOUSEEVENTF_RIGHTDOWN : NativeMethods.MOUSEEVENTF_RIGHTUP;
-            if (button == 3) flag = down ? NativeMethods.MOUSEEVENTF_MIDDLEDOWN : NativeMethods.MOUSEEVENTF_MIDDLEUP;
-            if (flag == 0) return;
-            NativeMethods.INPUT input = NativeMethods.NewMouseInput(flag, 0);
-            NativeMethods.SendInput(1, new NativeMethods.INPUT[] { input }, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
-        }
-
-        private void ApplyMouseWheel(int delta)
-        {
-            NativeMethods.INPUT input = NativeMethods.NewMouseInput(NativeMethods.MOUSEEVENTF_WHEEL, delta);
-            NativeMethods.SendInput(1, new NativeMethods.INPUT[] { input }, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
-        }
-
-        private void ApplyKey(int virtualKey, bool down)
-        {
-            NativeMethods.INPUT input = NativeMethods.NewKeyboardInput((ushort)virtualKey, down);
-            NativeMethods.SendInput(1, new NativeMethods.INPUT[] { input }, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
-        }
-
-        private void ReleaseAllKeys()
-        {
-            NativeMethods.INPUT[] inputs = new NativeMethods.INPUT[256];
-            for (int i = 0; i < 256; i++)
-                inputs[i] = NativeMethods.NewKeyboardInput((ushort)i, false);
-            NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
-
-            ApplyMouseButton(1, false);
-            ApplyMouseButton(2, false);
-            ApplyMouseButton(3, false);
-        }
-
-        private static void WriteAuthResult(BinaryWriter writer, bool accepted)
-        {
-            writer.Write((byte)WireMessage.AuthResult);
-            writer.Write(accepted);
-            writer.Flush();
-        }
-
-        private void SendReturnControl()
-        {
-            try
-            {
-                lock (_writeLock)
-                {
-                    if (_controlWriter == null) return;
-                    _controlWriter.Write((byte)WireMessage.ReturnControl);
-                    _controlWriter.Flush();
-                }
-            }
-            catch { }
-        }
-
-        public void SendClipboardText(string text)
-        {
-            try
-            {
-                lock (_writeLock)
-                {
-                    if (_controlWriter == null || !_clientAuthenticated) return;
-                    _controlWriter.Write((byte)WireMessage.ClipboardText);
-                    WireProtocol.WriteClipboardText(_controlWriter, text);
-                    _controlWriter.Flush();
-                }
-            }
-            catch (Exception ex)
-            {
-                Report("Не удалось передать буфер обмена: " + ex.Message, true);
-            }
-        }
-
-        private static string CreatePairingCode()
-        {
-            byte[] bytes = new byte[4];
-            using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
-            uint value = BitConverter.ToUInt32(bytes, 0) % 1000000;
-            return value.ToString("D6");
-        }
-
-        private static bool SlowEquals(string a, string b)
-        {
-            byte[] aa = Encoding.UTF8.GetBytes(a ?? string.Empty);
-            byte[] bb = Encoding.UTF8.GetBytes(b ?? string.Empty);
-            int diff = aa.Length ^ bb.Length;
-            int length = Math.Max(aa.Length, bb.Length);
-            for (int i = 0; i < length; i++)
-            {
-                byte av = i < aa.Length ? aa[i] : (byte)0;
-                byte bv = i < bb.Length ? bb[i] : (byte)0;
-                diff |= av ^ bv;
-            }
-            return diff == 0;
-        }
-
-        private void Report(string message, bool error)
-        {
-            if (_status != null) _status(message, error);
-        }
-
-        private void CloseControlChannel(TcpClient expectedClient)
-        {
-            TcpClient client = null;
-            SslStream ssl = null;
-            lock (_connectionLock)
-            {
-                if (expectedClient != null && !object.ReferenceEquals(_controlClient, expectedClient)) return;
-                client = _controlClient;
-                ssl = _controlSsl;
-                _controlWriter = null;
-                _controlSsl = null;
-                _controlClient = null;
-                _clientAuthenticated = false;
-            }
-            try { if (ssl != null) ssl.Dispose(); } catch { }
-            try { if (client != null) client.Close(); } catch { }
-        }
-
-        public void Stop()
-        {
-            if (_cancel != null) _cancel.Cancel();
-            try { if (_listener != null) _listener.Stop(); } catch { }
-            CloseControlChannel(null);
-            _listener = null;
-            if (_certificate != null) _certificate.Dispose();
-            _certificate = null;
-            Report("Приём остановлен.", false);
-        }
-
-        public void Dispose() { Stop(); }
-    }
-
-    internal sealed class ControllerClient : IDisposable
-    {
-        private readonly Action<string, bool> _status;
-        private readonly Action _returnControl;
-        private readonly Action<string> _clipboardReceived;
-        private readonly object _writeLock = new object();
-        private readonly BlockingCollection<InputPacket> _queue = new BlockingCollection<InputPacket>();
-        private int _pendingMouseX;
-        private int _pendingMouseY;
-        private int _mousePacketQueued;
-        private TcpClient _client;
-        private SslStream _ssl;
-        private BinaryReader _reader;
-        private BinaryWriter _writer;
-        private CancellationTokenSource _cancel;
-        private Task _sender;
-        private Task _receiver;
-
-        public bool IsConnected { get; private set; }
-
-        public ControllerClient(Action<string, bool> status, Action returnControl, Action<string> clipboardReceived)
-        {
-            _status = status;
-            _returnControl = returnControl;
-            _clipboardReceived = clipboardReceived;
-        }
-
-        public Task ConnectAsync(string host, int port, string pairingCode)
-        {
-            return Task.Run(delegate()
-            {
-                try
-                {
-                    Report("Подключение к " + host + "…", false);
-                    _client = new TcpClient();
-                    _client.NoDelay = true;
-                    _client.Connect(host, port);
-                    _ssl = new SslStream(_client.GetStream(), false, delegate { return true; });
-                    _ssl.AuthenticateAsClient("LanHandoff", null, SslProtocols.Tls12, false);
-                    _reader = new BinaryReader(_ssl, Encoding.UTF8, true);
-                    _writer = new BinaryWriter(_ssl, Encoding.UTF8, true);
-
-                    _writer.Write((byte)WireMessage.Auth);
-                    _writer.Write(pairingCode);
-                    _writer.Flush();
-
-                    WireMessage reply = (WireMessage)_reader.ReadByte();
-                    bool accepted = reply == WireMessage.AuthResult && _reader.ReadBoolean();
-                    if (!accepted) throw new UnauthorizedAccessException("Неверный код сопряжения.");
-
-                    _cancel = new CancellationTokenSource();
-                    IsConnected = true;
-                    _sender = Task.Run((Action)SendLoop);
-                    _receiver = Task.Run((Action)ReceiveLoop);
-                    Report("Подключено: мышь, клавиатура и текстовый буфер доступны.", false);
-                }
-                catch (Exception ex)
-                {
-                    DisconnectInternal();
-                    Report("Не удалось подключиться: " + ex.Message, true);
-                    throw;
-                }
-            });
-        }
-
-        public void Enqueue(InputPacket packet)
-        {
-            if (!IsConnected) return;
-
-            // High-polling-rate mice can generate hundreds or thousands of events per second.
-            // Keep one queue marker and combine its deltas so clicks and keys can never be
-            // evicted by a backlog of tiny movements on a slower Wi-Fi connection.
-            if (packet.Type == WireMessage.MouseMove)
-            {
-                Interlocked.Add(ref _pendingMouseX, packet.A);
-                Interlocked.Add(ref _pendingMouseY, packet.B);
-                QueueMouseMarker();
-                return;
-            }
-
-            try { _queue.TryAdd(packet); } catch (InvalidOperationException) { }
-        }
-
-        private void QueueMouseMarker()
-        {
-            if (Interlocked.CompareExchange(ref _mousePacketQueued, 1, 0) != 0) return;
-            try
-            {
-                if (!_queue.TryAdd(new InputPacket { Type = WireMessage.MouseMove }))
-                    Interlocked.Exchange(ref _mousePacketQueued, 0);
-            }
-            catch (InvalidOperationException)
-            {
-                Interlocked.Exchange(ref _mousePacketQueued, 0);
-            }
-        }
-
-        public void ConfigureReturnEdge(int edge)
-        {
-            Enqueue(new InputPacket { Type = WireMessage.SetReturnEdge, A = edge });
-        }
-
-        public void SendClipboardText(string text)
-        {
-            Enqueue(new InputPacket { Type = WireMessage.ClipboardText, Text = text });
-        }
-
-        private void SendLoop()
-        {
-            try
-            {
-                while (_cancel != null && !_cancel.IsCancellationRequested)
-                {
-                    InputPacket packet;
-                    if (!_queue.TryTake(out packet, 100)) continue;
-                    if (packet.Type == WireMessage.MouseMove)
-                    {
-                        // A very small collection window caps network packet rate while keeping
-                        // perceived pointer latency below one display frame.
-                        Thread.Sleep(2);
-                        packet.A = Interlocked.Exchange(ref _pendingMouseX, 0);
-                        packet.B = Interlocked.Exchange(ref _pendingMouseY, 0);
-                        Interlocked.Exchange(ref _mousePacketQueued, 0);
-                        if (Volatile.Read(ref _pendingMouseX) != 0 || Volatile.Read(ref _pendingMouseY) != 0)
-                            QueueMouseMarker();
-                        if (packet.A == 0 && packet.B == 0) continue;
-                    }
-                    WritePacket(packet);
-                }
-            }
-            catch (Exception ex)
-            {
-                if (_cancel != null && !_cancel.IsCancellationRequested)
-                    Report("Передача остановлена: " + ex.Message, true);
-                DisconnectInternal();
-                InvokeReturn();
-            }
-        }
-
-        private void ReceiveLoop()
-        {
-            try
-            {
-                while (_cancel != null && !_cancel.IsCancellationRequested)
-                {
-                    WireMessage type = (WireMessage)_reader.ReadByte();
-                    if (type == WireMessage.ReturnControl)
-                    {
-                        InvokeReturn();
-                    }
-                    else if (type == WireMessage.ClipboardText)
-                    {
-                        string clipboardText = WireProtocol.ReadClipboardText(_reader);
-                        if (_clipboardReceived != null) _clipboardReceived(clipboardText);
-                    }
-                    else
-                    {
-                        throw new InvalidDataException("Неизвестное сетевое сообщение.");
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                if (_cancel != null && !_cancel.IsCancellationRequested)
-                    Report("Связь потеряна: " + ex.Message, true);
-                DisconnectInternal();
-                InvokeReturn();
-            }
-        }
-
-        private void WritePacket(InputPacket packet)
-        {
-            lock (_writeLock)
-            {
-                _writer.Write((byte)packet.Type);
-                switch (packet.Type)
-                {
-                    case WireMessage.MouseMove:
-                        _writer.Write(packet.A);
-                        _writer.Write(packet.B);
-                        break;
-                    case WireMessage.MouseButton:
-                        _writer.Write(packet.A);
-                        _writer.Write(packet.Down);
-                        break;
-                    case WireMessage.MouseWheel:
-                        _writer.Write(packet.A);
-                        break;
-                    case WireMessage.Key:
-                        _writer.Write(packet.A);
-                        _writer.Write(packet.Down);
-                        break;
-                    case WireMessage.SetReturnEdge:
-                        _writer.Write(packet.A);
-                        break;
-                    case WireMessage.ClipboardText:
-                        WireProtocol.WriteClipboardText(_writer, packet.Text);
-                        break;
-                }
-                _writer.Flush();
-            }
-        }
-
-        private void InvokeReturn()
-        {
-            try { if (_returnControl != null) _returnControl(); } catch { }
-        }
-
-        private void Report(string message, bool error)
-        {
-            if (_status != null) _status(message, error);
-        }
-
-        public void Disconnect()
-        {
-            if (IsConnected)
-            {
-                try { WritePacket(new InputPacket { Type = WireMessage.ReleaseAll }); } catch { }
-            }
-            DisconnectInternal();
-            Report("Отключено.", false);
-        }
-
-        private void DisconnectInternal()
-        {
-            IsConnected = false;
-            if (_cancel != null) _cancel.Cancel();
-            try { if (_ssl != null) _ssl.Dispose(); } catch { }
-            try { if (_client != null) _client.Close(); } catch { }
-            _ssl = null;
-            _client = null;
-            _reader = null;
-            _writer = null;
-            Interlocked.Exchange(ref _pendingMouseX, 0);
-            Interlocked.Exchange(ref _pendingMouseY, 0);
-            Interlocked.Exchange(ref _mousePacketQueued, 0);
-            InputPacket discarded;
-            while (_queue.TryTake(out discarded)) { }
-        }
-
-        public void Dispose()
-        {
-            Disconnect();
-            _queue.Dispose();
-        }
-    }
-
     internal sealed class InputHookManager : IDisposable
     {
         private readonly ControllerClient _client;
@@ -798,6 +141,8 @@ namespace LanHandoff
         private IntPtr _keyboardHook;
         private bool _remote;
         private Point _anchor;
+        private Rectangle _sourceBounds;
+        private int _entryPosition;
         private int _lastX;
         private int _lastY;
         private bool _cursorHidden;
@@ -827,12 +172,14 @@ namespace LanHandoff
             _lastY = p.Y;
         }
 
-        public void ActivateRemote()
+        private void ActivateRemote(Point point, Rectangle bounds)
         {
             if (_remote || !_client.IsConnected) return;
-            Rectangle bounds = Screen.FromPoint(Cursor.Position).Bounds;
+            _sourceBounds = bounds;
             _anchor = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
-            _client.ConfigureReturnEdge(ReturnEdgeForPlacement());
+            int edge = ScreenEdge.Local(_placement);
+            _entryPosition = ScreenEdge.Position(bounds, edge, point);
+            _client.Enqueue(new InputPacket { Type = WireMessage.SetReturnEdge, A = edge ^ 1, B = _entryPosition });
             _remote = true;
             NativeMethods.SetCursorPos(_anchor.X, _anchor.Y);
             if (!_cursorHidden)
@@ -843,15 +190,13 @@ namespace LanHandoff
             Report("Управление передано на второй ПК. Возврат: противоположный край или Ctrl+Alt+F12.", false);
         }
 
-        private int ReturnEdgeForPlacement()
+        private bool IsOuterEdge(Rectangle bounds, Point point)
         {
-            if (_placement == PeerPlacement.Right) return 0;
-            if (_placement == PeerPlacement.Left) return 1;
-            if (_placement == PeerPlacement.Above) return 3;
-            return 2;
+            return ScreenEdge.IsExterior(bounds, ScreenEdge.Local(_placement), point,
+                Array.ConvertAll(Screen.AllScreens, screen => screen.Bounds));
         }
 
-        public void DeactivateRemote()
+        public void DeactivateRemote(int position = -1)
         {
             if (!_remote) return;
             _remote = false;
@@ -861,14 +206,11 @@ namespace LanHandoff
                 NativeMethods.ShowCursor(true);
                 _cursorHidden = false;
             }
-            Rectangle bounds = Screen.PrimaryScreen.Bounds;
-            int x = bounds.Left + bounds.Width / 2;
-            int y = bounds.Top + bounds.Height / 2;
-            if (_placement == PeerPlacement.Right) x = bounds.Right - 3;
-            if (_placement == PeerPlacement.Left) x = bounds.Left + 2;
-            if (_placement == PeerPlacement.Above) y = bounds.Top + 2;
-            if (_placement == PeerPlacement.Below) y = bounds.Bottom - 3;
-            NativeMethods.SetCursorPos(x, y);
+            Point entry = ScreenEdge.Entry(_sourceBounds, ScreenEdge.Local(_placement),
+                position < 0 ? _entryPosition : position);
+            _lastX = entry.X;
+            _lastY = entry.Y;
+            NativeMethods.SetCursorPos(entry.X, entry.Y);
             Report("Управление вернулось на этот ПК.", false);
         }
 
@@ -890,9 +232,9 @@ namespace LanHandoff
                         (_placement == PeerPlacement.Left && point.X <= bounds.Left + 1 && point.X <= _lastX) ||
                         (_placement == PeerPlacement.Above && point.Y <= bounds.Top + 1 && point.Y <= _lastY) ||
                         (_placement == PeerPlacement.Below && point.Y >= bounds.Bottom - 2 && point.Y >= _lastY);
-                    if (crossing)
+                    if (crossing && IsOuterEdge(bounds, point))
                     {
-                        ActivateRemote();
+                        ActivateRemote(point, bounds);
                         return new IntPtr(1);
                     }
                     _lastX = point.X;
@@ -975,8 +317,6 @@ namespace LanHandoff
         private bool _allowExit;
         private bool _trayHintShown;
         private System.Windows.Forms.Timer _clipboardTimer;
-        private uint _lastClipboardSequence;
-        private string _lastClipboardText;
         private TargetServer _server;
         private ControllerClient _controller;
         private InputHookManager _hooks;
@@ -988,10 +328,12 @@ namespace LanHandoff
             BuildInterface();
             _clipboardTimer = new System.Windows.Forms.Timer();
             _clipboardTimer.Interval = 500;
-            _clipboardTimer.Tick += ClipboardTimerTick;
+            _clipboardTimer.Tick += delegate
+            {
+                if (!_listening || _clipboardRetry) CheckClipboard();
+            };
             _clipboardTimer.Tick += delegate { UpdateTrayStatus(); };
             _clipboardTimer.Start();
-            CaptureClipboardBaseline();
             BuildTrayIcon();
             if (startHidden) Shown += delegate { BeginInvoke((Action)HideToTray); };
             FormClosing += OnClosing;
@@ -1000,7 +342,8 @@ namespace LanHandoff
 
         private async void ConnectClicked(object sender, EventArgs e)
         {
-            if (_controller != null && _controller.IsConnected)
+            if (_connecting) return;
+            if (_controller != null)
             {
                 StopController();
                 SetStatus("Соединение закрыто. Можно подключиться снова.", false);
@@ -1008,94 +351,116 @@ namespace LanHandoff
             }
 
             IPAddress parsed;
-            if (!IPAddress.TryParse(_ipBox.Text.Trim(), out parsed))
+            if (!IPAddress.TryParse(_ipBox.Text.Trim(), out parsed) || parsed.AddressFamily != AddressFamily.InterNetwork)
             {
                 SetStatus("Введите IPv4-адрес второго ПК, например 192.168.1.24.", true);
                 return;
             }
-            if (_codeBox.Text.Trim().Length != 6)
+            string code = _codeBox.Text.Trim();
+            if (!PairingWindow.ValidCode(code))
             {
                 SetStatus("Введите шестизначный код со второго ПК.", true);
                 return;
             }
 
-            _connectButton.Enabled = false;
             _connecting = true;
-            _controllerMode.Enabled = false;
-            _targetMode.Enabled = false;
-            SetStatus("Устанавливается соединение…", false);
-            _controller = new ControllerClient(SetStatus, ReturnFromRemoteThread, ReceiveClipboardText);
+            _connectButton.Enabled = _controllerMode.Enabled = _targetMode.Enabled = false;
+            SetStatus("Подключение. Сверьте отпечатки на обоих ПК.", false);
+            ControllerClient client = null;
+            client = new ControllerClient(
+                position => Post(delegate
+                {
+                    if (_controller == client && _hooks != null) _hooks.DeactivateRemote(position);
+                }),
+                text => ReceiveClipboardText(client.Clipboard, text),
+                reason => Post(delegate
+                {
+                    if (_controller != client) return;
+                    StopController();
+                    SetStatus(reason, true);
+                }));
+            _controller = client;
             try
             {
-                await _controller.ConnectAsync(_ipBox.Text.Trim(), (int)_portBox.Value, _codeBox.Text.Trim());
-                PeerPlacement placement = SelectedPlacement();
-                _controller.ConfigureReturnEdge(GetReturnEdge(placement));
-                _hooks = new InputHookManager(_controller, placement, SetStatus);
+                await client.ConnectAsync(parsed.ToString(), (int)_portBox.Value, code, ConfirmFingerprint);
+                if (_controller != client || !client.IsConnected) return;
+                _hooks = new InputHookManager(client, SelectedPlacement(), SetStatus);
                 _hooks.Start();
-                SendCurrentClipboard(true);
+                _codeBox.Clear();
                 _connectButton.Text = "Отключить";
-                _controllerMode.Enabled = false;
-                _targetMode.Enabled = false;
-                UpdateTrayStatus();
+                SetStatus("На связи. Переведите курсор через выбранный край.", false);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (_controller != client) return;
+                StopController();
+                SetStatus("Не удалось подключиться. " + ex.Message, true);
+            }
             finally
             {
                 _connecting = false;
-                _connectButton.Enabled = true;
-                if (_controller == null || !_controller.IsConnected)
+                if (!IsDisposed)
                 {
-                    _controllerMode.Enabled = true;
-                    _targetMode.Enabled = true;
+                    _connectButton.Enabled = true;
+                    _controllerMode.Enabled = _targetMode.Enabled = _controller == null;
+                    UpdateTrayStatus();
                 }
-                UpdateTrayStatus();
             }
+        }
+
+        private bool ConfirmFingerprint(string fingerprint)
+        {
+            if (IsDisposed || !IsHandleCreated) return false;
+            return (bool)Invoke((Func<bool>)delegate
+            {
+                if (!_connecting || _controller == null) return false;
+                return MessageBox.Show(this,
+                    "Сравните все группы с отпечатком на втором ПК.\n\n" + fingerprint +
+                    "\n\nОба отпечатка совпадают? При несовпадении нажмите «Нет».",
+                    "LanHandoff — проверка второго ПК", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            });
+        }
+
+        private void Post(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(action); }
+            catch (InvalidOperationException) { /* Window closed during dispatch. */ }
         }
 
         private void StartTargetClicked(object sender, EventArgs e)
         {
-            if (_server != null && _server.IsRunning)
+            if (_server != null)
             {
-                _server.Stop();
+                _server.Dispose();
                 _server = null;
-                _pairingCode.Text = NoCode;
                 _startButton.Text = "Начать приём";
-                _controllerMode.Enabled = true;
-                _targetMode.Enabled = true;
-                UpdateTrayStatus();
+                _controllerMode.Enabled = _targetMode.Enabled = true;
+                SetStatus("Приём остановлен.", false);
                 return;
             }
 
+            TargetServer server = null;
+            server = new TargetServer(
+                (message, error) => Post(delegate { if (_server == server) SetStatus(message, error); }),
+                text => ReceiveClipboardText(server.Clipboard, text));
             try
             {
-                _server = new TargetServer(SetStatus, ReceiveClipboardText);
-                _server.Start((int)_portBox.Value);
-                _pairingCode.Text = _server.PairingCode;
+                server.Start((int)_portBox.Value);
+                _server = server;
                 _startButton.Text = "Остановить";
-                _controllerMode.Enabled = false;
-                _targetMode.Enabled = false;
-                UpdateTrayStatus();
+                _controllerMode.Enabled = _targetMode.Enabled = false;
+                SetStatus("Ожидание подключения. Код действует 5 минут.", false);
             }
             catch (Exception ex)
             {
-                if (_server != null) _server.Dispose();
+                server.Dispose();
                 _server = null;
-                SetStatus("Не удалось запустить приём: " + ex.Message, true);
+                SetStatus("Не удалось запустить приём. " + ex.Message, true);
             }
         }
 
-        private void ReturnFromRemoteThread()
-        {
-            if (IsDisposed) return;
-            try
-            {
-                BeginInvoke((Action)delegate
-                {
-                    if (_hooks != null) _hooks.DeactivateRemote();
-                });
-            }
-            catch { }
-        }
 
         private void StopController()
         {
@@ -1114,7 +479,7 @@ namespace LanHandoff
             if (IsDisposed) return;
             if (InvokeRequired)
             {
-                try { BeginInvoke((Action<string, bool>)SetStatus, message, error); } catch { }
+                Post(delegate { SetStatus(message, error); });
                 return;
             }
             _statusLabel.Text = message;
@@ -1126,6 +491,8 @@ namespace LanHandoff
 
         private void UpdateTrayStatus()
         {
+            ClipboardSession session = CurrentClipboard;
+            if (session != null) session.SetLocal(_clipboardCheck.Checked);
             UpdateDashboard();
             if (_trayIcon == null) return;
             bool connected = (_controller != null && _controller.IsConnected) ||
@@ -1166,7 +533,7 @@ namespace LanHandoff
             {
                 _trayHintShown = true;
                 _trayIcon.BalloonTipTitle = "LanHandoff продолжает работать";
-                _trayIcon.BalloonTipText = "Соединение и общий текстовый буфер продолжают работать в системном трее.";
+                _trayIcon.BalloonTipText = "Чтобы завершить работу, выберите «Выйти» в меню значка.";
                 _trayIcon.ShowBalloonTip(3500);
             }
         }
@@ -1180,83 +547,85 @@ namespace LanHandoff
         }
 
 
-        private void ClipboardTimerTick(object sender, EventArgs e)
+        private ClipboardSession CurrentClipboard
         {
-            if (!_clipboardCheck.Checked) return;
-            uint sequence = NativeMethods.GetClipboardSequenceNumber();
-            if (sequence == _lastClipboardSequence) return;
-            _lastClipboardSequence = sequence;
-            SendCurrentClipboard(false);
-        }
-
-        private void CaptureClipboardBaseline()
-        {
-            _lastClipboardSequence = NativeMethods.GetClipboardSequenceNumber();
-            try
+            get
             {
-                _lastClipboardText = Clipboard.ContainsText(TextDataFormat.UnicodeText)
-                    ? Clipboard.GetText(TextDataFormat.UnicodeText)
-                    : null;
+                if (_controller != null) return _controller.Clipboard;
+                return _server == null ? null : _server.Clipboard;
             }
-            catch { }
         }
 
-        private void SendCurrentClipboard(bool force)
+        private bool _listening, _clipboardRetry;
+
+        protected override void OnHandleCreated(EventArgs e)
         {
+            base.OnHandleCreated(e);
+            _listening = NativeMethods.AddClipboardFormatListener(Handle);
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (_listening) NativeMethods.RemoveClipboardFormatListener(Handle);
+            _listening = false;
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            const int WM_CLIPBOARDUPDATE = 0x031D;
+            if (message.Msg == WM_CLIPBOARDUPDATE && _clipboardCheck != null) Post(CheckClipboard);
+            base.WndProc(ref message);
+        }
+
+        private void CheckClipboard()
+        {
+            _clipboardRetry = false;
             if (!_clipboardCheck.Checked) return;
+            ClipboardSession session = CurrentClipboard;
+            if (session == null) return;
+            uint sequence = NativeMethods.GetClipboardSequenceNumber();
+            if (!session.HasChange(sequence)) return;
             try
             {
-                if (!Clipboard.ContainsText(TextDataFormat.UnicodeText)) return;
-                string text = Clipboard.GetText(TextDataFormat.UnicodeText);
-                if (!force && text == _lastClipboardText) return;
-                if (Encoding.UTF8.GetByteCount(text) > WireProtocol.MaxClipboardBytes)
+                if (!Clipboard.ContainsText(TextDataFormat.UnicodeText))
                 {
-                    SetStatus("Буфер обмена не передан: текст превышает 512 КБ.", true);
+                    session.MarkHandled(sequence);
                     return;
                 }
-                _lastClipboardText = text;
-                if (_controller != null && _controller.IsConnected)
-                    _controller.SendClipboardText(text);
-                else if (_server != null && _server.IsClientConnected)
-                    _server.SendClipboardText(text);
+                string text = Clipboard.GetText(TextDataFormat.UnicodeText);
+                if (sequence != NativeMethods.GetClipboardSequenceNumber() || session != CurrentClipboard) return;
+                if (Encoding.UTF8.GetByteCount(text) > WireProtocol.MaxClipboardBytes)
+                    SetStatus("Буфер обмена не передан. Текст превышает 512 КБ.", true);
+                else if (_controller != null) _controller.SendClipboardText(text);
+                else if (_server != null) _server.SendClipboardText(text, session);
+                session.MarkHandled(sequence);
             }
             catch (ExternalException)
             {
-                // Clipboard can be temporarily locked by another application.
+                _clipboardRetry = true;
             }
         }
 
-        private void ReceiveClipboardText(string text)
+        private void ReceiveClipboardText(ClipboardSession source, string text)
         {
-            if (IsDisposed) return;
-            try
+            if (source == null) return;
+            Post(delegate
             {
-                BeginInvoke((Action)delegate
+                if (!_clipboardCheck.Checked || source != CurrentClipboard || !source.Enabled) return;
+                try
                 {
-                    if (!_clipboardCheck.Checked) return;
-                    try
-                    {
-                        _lastClipboardText = text;
-                        if (string.IsNullOrEmpty(text)) Clipboard.Clear();
-                        else Clipboard.SetText(text, TextDataFormat.UnicodeText);
-                        _lastClipboardSequence = NativeMethods.GetClipboardSequenceNumber();
-                    }
-                    catch (ExternalException)
-                    {
-                        SetStatus("Буфер обмена занят другим приложением; текст не применён.", true);
-                    }
-                });
-            }
-            catch { }
+                    if (string.IsNullOrEmpty(text)) Clipboard.Clear();
+                    else Clipboard.SetText(text, TextDataFormat.UnicodeText);
+                    source.MarkHandled(NativeMethods.GetClipboardSequenceNumber());
+                }
+                catch (ExternalException)
+                {
+                    SetStatus("Буфер обмена занят другим приложением. Текст не применён.", true);
+                }
+            });
         }
 
-        private static int GetReturnEdge(PeerPlacement placement)
-        {
-            if (placement == PeerPlacement.Right) return 0;
-            if (placement == PeerPlacement.Left) return 1;
-            if (placement == PeerPlacement.Above) return 3;
-            return 2;
-        }
 
         private static string GetPreferredLocalIPv4()
         {
@@ -1344,6 +713,12 @@ namespace LanHandoff
 
         [DllImport("user32.dll")]
         public static extern uint GetClipboardSequenceNumber();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool AddClipboardFormatListener(IntPtr window);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RemoveClipboardFormatListener(IntPtr window);
 
         public const int WH_KEYBOARD_LL = 13;
         public const int WH_MOUSE_LL = 14;
