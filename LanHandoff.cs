@@ -515,7 +515,14 @@ namespace LanHandoff
         private ControllerClient _controller;
         private InputHookManager _hooks;
 
-        public MainForm(bool startHidden)
+        private FormWindowState _restoreState = FormWindowState.Normal;
+
+        private MainForm()
+        {
+            FormClosing += OnClosing;
+        }
+
+        public MainForm(bool startHidden) : this()
         {
             Text = "LanHandoff";
             StartPosition = FormStartPosition.CenterScreen;
@@ -533,8 +540,6 @@ namespace LanHandoff
             Shown += delegate { LoadProfile(); };
             _clipboardTimer.Tick += delegate { AutoTick(); RefreshGuard(); };
             if (startHidden) Shown += delegate { BeginInvoke((Action)HideToTray); };
-            FormClosing += OnClosing;
-            Resize += delegate { if (WindowState == FormWindowState.Minimized) HideToTray(); };
         }
 
         private async void ConnectClicked(object sender, EventArgs e)
@@ -729,17 +734,32 @@ namespace LanHandoff
             if (_trayIcon.Text != hint) _trayIcon.Text = hint;
         }
 
-        private void BuildTrayIcon()
+        private ContextMenuStrip NewPopupMenu()
+        {
+            var menu = new ContextMenuStrip();
+            // Closed fires inside SetVisibleCore, before WinForms finishes reparenting
+            // the dropdown. Dispose on the next turn of the main window's message loop.
+            menu.Closed += delegate
+            {
+                Post(delegate { if (!menu.IsDisposed && !menu.Visible) menu.Dispose(); });
+            };
+            return menu;
+        }
+
+        private ContextMenuStrip CreateTrayMenu()
         {
             ContextMenuStrip menu = new ContextMenuStrip();
             ToolStripMenuItem open = new ToolStripMenuItem("Открыть LanHandoff");
             open.Font = new Font(open.Font, FontStyle.Bold);
-            open.Click += delegate { ShowFromTray(); };
+            open.Click += delegate { Post(ShowFromTray); };
             ToolStripMenuItem exit = new ToolStripMenuItem("Выйти");
             exit.Click += delegate
             {
-                _allowExit = true;
-                Close();
+                Post(delegate
+                {
+                    _allowExit = true;
+                    Close();
+                });
             };
             menu.Items.Add(open);
             _trayGame = new ToolStripMenuItem("Приостановить переходы");
@@ -747,19 +767,40 @@ namespace LanHandoff
             menu.Items.Add(_trayGame);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exit);
+            return menu;
+        }
 
+        private void BuildTrayIcon()
+        {
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = _brandIcon;
             _trayIcon.Text = "LanHandoff — нет подключения";
-            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.ContextMenuStrip = CreateTrayMenu();
             _trayIcon.Visible = true;
-            _trayIcon.DoubleClick += delegate { ShowFromTray(); };
+            _trayIcon.DoubleClick += delegate { Post(ShowFromTray); };
+        }
+
+        private void OnWindowSize(int state)
+        {
+            const int Restored = 0, Minimized = 1, Maximized = 2;
+            if (_allowExit || !Visible || Disposing || IsDisposed) return;
+            if (state == Restored) _restoreState = FormWindowState.Normal;
+            if (state == Maximized) _restoreState = FormWindowState.Maximized;
+            if (state != Minimized) return;
+
+            // Let WinForms finish processing WM_SIZE. A quick restore can supersede this request.
+            Post(delegate
+            {
+                if (WindowState == FormWindowState.Minimized) HideToTray();
+            });
         }
 
         private void HideToTray()
         {
+            if (_allowExit || !Visible || Disposing || IsDisposed) return;
+            // Hide already removes the taskbar button. Changing ShowInTaskbar here
+            // would recreate the native window and can re-enter Resize during WM_CREATE.
             Hide();
-            ShowInTaskbar = false;
             if (!_trayHintShown && _trayIcon != null)
             {
                 _trayHintShown = true;
@@ -771,9 +812,17 @@ namespace LanHandoff
 
         private void ShowFromTray()
         {
-            ShowInTaskbar = true;
-            Show();
-            WindowState = FormWindowState.Normal;
+            if (_allowExit || Disposing || IsDisposed) return;
+            if (_small != null && !_small.IsDisposed)
+            {
+                _small.Close(); // FormClosed restores the main window.
+                return;
+            }
+            // A hidden WinForms window may still be iconic in Windows after setting
+            // WindowState. Show the existing handle first, then restore its saved state.
+            var state = _restoreState;
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = state;
             Activate();
         }
 
@@ -806,9 +855,19 @@ namespace LanHandoff
 
         protected override void WndProc(ref Message message)
         {
-            const int WM_CLIPBOARDUPDATE = 0x031D;
+            const int WM_SIZE = 0x0005, WM_CLIPBOARDUPDATE = 0x031D;
+            const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020;
+            // The title-bar command can go straight to the tray without animating
+            // through an iconic window. WM_SIZE still covers a system-initiated minimize.
+            if (message.Msg == WM_SYSCOMMAND && (message.WParam.ToInt64() & 0xfff0) == SC_MINIMIZE)
+            {
+                HideToTray();
+                message.Result = IntPtr.Zero;
+                return;
+            }
             if (message.Msg == WM_CLIPBOARDUPDATE && _clipboardCheck != null) Post(CheckClipboard);
             base.WndProc(ref message);
+            if (message.Msg == WM_SIZE) OnWindowSize(message.WParam.ToInt32());
             if(message.Msg==0x218 && message.WParam.ToInt32()==4)
             {
                 if(_hooks!=null) _hooks.DeactivateRemote();
@@ -937,7 +996,10 @@ namespace LanHandoff
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
+                var menu = _trayIcon.ContextMenuStrip;
+                _trayIcon.ContextMenuStrip = null;
                 _trayIcon.Dispose();
+                if (menu != null) menu.Dispose();
                 _trayIcon = null;
             }
             StopController();

@@ -10,6 +10,67 @@ using System.Windows.Forms;
 
 namespace LanHandoff
 {
+    internal sealed partial class MainForm
+    {
+        // Run the actual window and menu callbacks without loading a profile, creating
+        // a notification icon, starting discovery or installing keyboard/mouse hooks.
+        internal static void TestTrayAndMenus()
+        {
+            using (var form = new MainForm { StartPosition = FormStartPosition.Manual,
+                Location = new Point(-30000, -30000), Opacity = 0, ShowInTaskbar = false })
+            using (var tray = form.CreateTrayMenu())
+            {
+                form.Show();
+                Application.DoEvents();
+                IntPtr original = form.Handle;
+                int recreations = 0;
+                form.HandleDestroyed += delegate { recreations++; };
+                for (int i = 0; i < 12; i++)
+                {
+                    if (i % 3 == 0) form.Close();
+                    else
+                    {
+                        var minimize = Message.Create(form.Handle, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
+                        form.WndProc(ref minimize);
+                    }
+                    if (i % 3 != 2)
+                    {
+                        Application.DoEvents();
+                        if (form.Visible || form.IsDisposed)
+                            throw new InvalidOperationException("hide to tray, step " + i + ", state=" + form.WindowState);
+                    }
+                    if (i % 3 == 2) form.ShowFromTray(); // Immediate restore, as with a double click.
+                    else tray.Items[0].PerformClick();
+                    Application.DoEvents();
+                    if (!form.Visible || form.WindowState != FormWindowState.Normal ||
+                        recreations != 0 || form.Handle != original)
+                        throw new InvalidOperationException("restore from tray, step " + i +
+                            ", state=" + form.WindowState + ", handles replaced=" + recreations);
+
+                    using (var menu = form.NewPopupMenu())
+                    {
+                        menu.Opacity = 0;
+                        menu.Items.Add("Test");
+                        menu.Show(form, 0, 0);
+                        menu.Close(i % 2 == 0 ? ToolStripDropDownCloseReason.AppClicked :
+                            ToolStripDropDownCloseReason.Keyboard);
+                        if (menu.IsDisposed) throw new InvalidOperationException("popup disposed inside Closed");
+                        Application.DoEvents();
+                        if (!menu.IsDisposed) throw new InvalidOperationException("popup was not released");
+                    }
+                }
+                form.WindowState = FormWindowState.Maximized;
+                Application.DoEvents();
+                form.WindowState = FormWindowState.Minimized;
+                Application.DoEvents();
+                tray.Items[0].PerformClick();
+                Application.DoEvents();
+                if (!form.Visible || form.WindowState != FormWindowState.Maximized || recreations != 0)
+                    throw new InvalidOperationException("restore maximized window from tray");
+            }
+        }
+    }
+
     internal static partial class ControlChannelSelfTest
     {
         private static void Check(bool ok, string test)
@@ -39,6 +100,7 @@ namespace LanHandoff
                 Check(!EdgeGuard.CanCross(new Rectangle(0,0,200,100),new Point(0,9),0,10),"guarded corner");
                 var magic=MainForm.MagicPacket("02:34:56:78:9a:bc");
                 Check(magic.Length==102 && magic[5]==255 && magic[6]==2 && magic[101]==188,"wake packet");
+                MainForm.TestTrayAndMenus();
                 TestAppearanceAndGuard();
                 TestStableNumbers();
                 TestChangedFile();

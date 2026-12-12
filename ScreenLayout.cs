@@ -160,7 +160,10 @@ namespace LanHandoff
 
         private void Choose(AppButton button,string[] labels,int current,Action<int> apply)
         {
-            var menu=new ContextMenuStrip { Font=Face(10), BackColor=PanelInk, ForeColor=Ink };
+            var menu = NewPopupMenu();
+            menu.Font = Face(10);
+            menu.BackColor = PanelInk;
+            menu.ForeColor = Ink;
             for(int i=0;i<labels.Length;i++)
             {
                 int index=i;
@@ -168,7 +171,6 @@ namespace LanHandoff
                 row.Click+=delegate { apply(index); };
                 menu.Items.Add(row);
             }
-            menu.Closed+=delegate { menu.Dispose(); };
             menu.Show(button,0,button.Height);
         }
 

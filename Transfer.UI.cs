@@ -48,7 +48,7 @@ namespace LanHandoff
         private void ShareMenu()
         {
             if (_transfers == null) { ShowHistory(); return; }
-            var menu = new ContextMenuStrip();
+            var menu = NewPopupMenu();
             menu.Items.Add("Выбрать файлы…", null, delegate
             {
                 using (var file = new OpenFileDialog { CheckFileExists = true, Multiselect = true })
@@ -69,7 +69,6 @@ namespace LanHandoff
             menu.Items.Add(drop);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("История передач", null, delegate { ShowHistory(); });
-            menu.Closed += delegate { menu.Dispose(); };
             menu.Show(_share, 0, _share.Height);
         }
 

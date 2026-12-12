@@ -80,7 +80,7 @@ namespace LanHandoff
 
         private void ShowDevices()
         {
-            ContextMenuStrip menu = new ContextMenuStrip();
+            ContextMenuStrip menu = NewPopupMenu();
             if (_store != null)
                 foreach (Device device in _store.Devices)
                 {
@@ -100,7 +100,7 @@ namespace LanHandoff
                         SetStatus("Нет объявлений. Введите IP или включите обнаружение на втором ПК.", true);
                         return;
                     }
-                    ContextMenuStrip results = new ContextMenuStrip();
+                    ContextMenuStrip results = NewPopupMenu();
                     foreach (Device d in list)
                     {
                         Device item = d;
@@ -110,13 +110,11 @@ namespace LanHandoff
                             SelectDevice(existing ?? item);
                         });
                     }
-                    results.Closed += delegate { results.Dispose(); };
                     results.Show(_find, 0, _find.Height);
                 }
                 catch (Exception ex) { SetStatus("Ошибка поиска. " + ex.Message, true); }
                 finally { if (!IsDisposed) { _find.Text = "Найти ПК"; UpdateDashboard(); } }
             });
-            menu.Closed += delegate { menu.Dispose(); };
             menu.Show(_find, 0, _find.Height);
         }
 

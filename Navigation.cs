@@ -41,7 +41,7 @@ namespace LanHandoff
                 link.Nav=true; link.Selected=i==0;
                 _links[i]=link;
             }
-            _version=Caption(_rail,"LanHandoff   /   2.3",9,Muted);
+            _version=Caption(_rail,"LanHandoff   /   2.3 RC2",9,Muted);
         }
 
         private void LayoutRail(int rail,int height)
@@ -78,7 +78,12 @@ namespace LanHandoff
                 clip.Text=_clipboardCheck.Checked?"Буфер включён":"Буфер выкл.";
             };
             timer.Tick+=delegate {refresh();};
-            f.FormClosed+=delegate {timer.Dispose(); if(!_allowExit && !IsDisposed) ShowFromTray();};
+            f.FormClosed += delegate
+            {
+                timer.Dispose();
+                _small = null;
+                if (!_allowExit && !IsDisposed) Post(ShowFromTray);
+            };
             refresh(); timer.Start(); f.Show(); Hide();
         }
 

@@ -208,7 +208,7 @@ namespace LanHandoff
 
         private void ScreenMenu()
         {
-            var menu = new ContextMenuStrip();
+            var menu = NewPopupMenu();
             for (int i = 0; i < 4; i++)
             {
                 LinkedScreen screen = _screens[i];
@@ -240,7 +240,6 @@ namespace LanHandoff
                     any = true;
                 }
             if (!any) menu.Items.Add(_screens.Count == 4 ? "Подключено четыре ПК" : "Сначала сохраните ещё одну пару").Enabled = false;
-            menu.Closed += delegate { menu.Dispose(); };
             menu.Show(_find, 0, _find.Height);
         }
     }
