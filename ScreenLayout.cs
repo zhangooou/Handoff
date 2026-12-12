@@ -58,7 +58,11 @@ namespace LanHandoff
             bool held = _game.Checked || (_fullGuard.Checked && IsHandleCreated && GameGuard.CoversMonitor(Handle));
             _guardHint.Text = _targetMode.Checked ? "На основном компьютере" : held ? "Переходы приостановлены" : "Переходы разрешены";
             _guardHint.ForeColor = held ? Accent : Muted;
-            if (_hooks != null) _hooks.Paused = held;
+            if (_hooks != null)
+            {
+                _hooks.MatchPointer = _store == null || _store.MatchPointer;
+                _hooks.Paused = held;
+            }
         }
 
         private Placement _draft=new Placement();

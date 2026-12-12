@@ -161,6 +161,7 @@ namespace LanHandoff
             {
                 var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown,
                     WrapContents = false, Padding = new Padding(22), Dock = DockStyle.Fill };
+                var pointer = Option("Выравнивать скорость мыши по разрешению экранов", _store.MatchPointer);
                 var discover = Option("Объявлять адрес в локальной сети при приёме", _store.Discoverable);
                 var automatic = Option("Восстанавливать сохранённую пару при запуске и обрыве", _store.Automatic);
                 var startup = Option("Открывать LanHandoff при входе в Windows", File.Exists(Shortcut));
@@ -173,13 +174,14 @@ namespace LanHandoff
                 cancel.DialogResult = DialogResult.Cancel;
                 var actions = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0,10,0,0) };
                 actions.Controls.AddRange(new Control[]{ ok, cancel });
-                layout.Controls.AddRange(new Control[] { discover, automatic, startup, forget, actions });
+                layout.Controls.AddRange(new Control[] { pointer, discover, automatic, startup, forget, actions });
                 box.Controls.Add(layout);
                 box.CancelButton = cancel;
                 if (box.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
                     SetStartup(startup.Checked);
+                    _store.MatchPointer = pointer.Checked;
                     _store.Discoverable = discover.Checked;
                     _store.Automatic = automatic.Checked;
                     if (forget.Checked && _server == null && _controller == null)

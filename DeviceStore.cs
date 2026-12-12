@@ -26,6 +26,7 @@ namespace LanHandoff
         private byte[] _allowed;
         public readonly List<Device> Devices = new List<Device>();
         public bool Automatic, Receiver, Game, Fullscreen, Discoverable;
+        public bool MatchPointer = true;
         public int ListenPort = 24800;
         public string Preferred = "";
         public bool HasController { get { lock (this) return _allowed != null; } }
@@ -57,6 +58,7 @@ namespace LanHandoff
                         d.Layout.Scale = Math.Max(25, Math.Min(200, r.ReadInt32()));
                         d.Layout.Offset = r.ReadInt32();
                     }
+                if (r.BaseStream.Position < r.BaseStream.Length) MatchPointer = r.ReadBoolean();
             }
         }
 
@@ -95,6 +97,7 @@ namespace LanHandoff
                     w.Write(d.Layout.Source); w.Write(d.Layout.Destination);
                     w.Write(d.Layout.Scale); w.Write(d.Layout.Offset);
                 }
+                w.Write(MatchPointer);
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));

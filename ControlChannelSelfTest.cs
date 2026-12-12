@@ -20,6 +20,15 @@ namespace LanHandoff
         {
             try
             {
+                var motion = new PointerMotion();
+                motion.Configure(new Size(1920,1080), new Size(3840,2160), true, 100);
+                Check(motion.Convert(3,-2) == new Point(6,-4), "resolution matching");
+                motion.Configure(new Size(3840,2160), new Size(1920,1080), true, 100);
+                int distance = 0;
+                for (int i = 0; i < 100; i++) distance += motion.Convert(-1,0).X;
+                Check(distance == -50, "subpixel motion");
+                motion.Configure(new Size(1,1), new Size(2,2), false, 100);
+                Check(motion.Convert(1,2) == new Point(1,2), "raw motion");
                 TestPackets();
                 TestGeometry();
                 TestDisplayLayout();

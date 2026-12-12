@@ -152,6 +152,9 @@ namespace LanHandoff
         private int _lastY;
         private bool _cursorHidden;
 
+        public bool MatchPointer = true;
+        public int Speed = 100;
+        private readonly PointerMotion _motion = new PointerMotion();
         private bool _paused;
         public bool Paused
         {
@@ -201,6 +204,7 @@ namespace LanHandoff
             if (!_joint.Contains(_entryPosition)) return;
             _client.Enqueue(new InputPacket { Type = WireMessage.SetReturnEdge, A = edge ^ 1,
                 B = _joint.Across(_entryPosition), Display = display, First = _joint.First, Last = _joint.Last });
+            _motion.Configure(bounds.Size, _client.Displays[display], MatchPointer, Speed);
             _remote = true;
             NativeMethods.SetCursorPos(_anchor.X, _anchor.Y);
             if (!_cursorHidden)
@@ -271,10 +275,9 @@ namespace LanHandoff
 
             if (message == NativeMethods.WM_MOUSEMOVE)
             {
-                int dx = data.pt.X - _anchor.X;
-                int dy = data.pt.Y - _anchor.Y;
-                if (dx != 0 || dy != 0)
-                    _client.Enqueue(new InputPacket { Type = WireMessage.MouseMove, A = dx, B = dy });
+                Point move = _motion.Convert(data.pt.X - _anchor.X, data.pt.Y - _anchor.Y);
+                if (move.X != 0 || move.Y != 0)
+                    _client.Enqueue(new InputPacket { Type = WireMessage.MouseMove, A = move.X, B = move.Y });
                 NativeMethods.SetCursorPos(_anchor.X, _anchor.Y);
                 return new IntPtr(1);
             }
