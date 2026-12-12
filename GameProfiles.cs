@@ -29,13 +29,18 @@ namespace LanHandoff
         public static GameProfile Active(List<GameProfile> profiles)
         {
             if (profiles.Count == 0) return null;
+            return Find(profiles,Foreground());
+        }
+        public static string Foreground(){ return ProcessName(GetForegroundWindow()); }
+        public static string ProcessName(IntPtr window)
+        {
             int id;
-            GetWindowThreadProcessId(GetForegroundWindow(), out id);
+            GetWindowThreadProcessId(window, out id);
             if (id <= 0) return null;
             try
             {
                 using (Process process = Process.GetProcessById(id))
-                    return Find(profiles, process.ProcessName + ".exe");
+                    return process.ProcessName + ".exe";
             }
             catch (ArgumentException) { return null; }
             catch (InvalidOperationException) { return null; }

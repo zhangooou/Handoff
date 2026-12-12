@@ -217,7 +217,7 @@ namespace LanHandoff
                 return;
             }
             var peer=_screens[id-1];
-            if(!peer.Client.IsConnected) return;
+            if(!peer.Client.IsConnected || !peer.Device.Options.Mouse) return;
             _client.Enqueue(new InputPacket {Type=WireMessage.ReleaseAll});
             _client=peer.Client;
             EnterScreen(peer,edge^1,mapped);
@@ -261,6 +261,7 @@ namespace LanHandoff
             LinkedScreen screen = _pendingSwitch;
             _pendingSwitch = null;
             if (screen == null) { DeactivateRemote(); return; }
+            if(!screen.Device.Options.Mouse && !screen.Device.Options.Keyboard) return;
             if (_paused || !screen.Client.IsConnected || _screens.Find(screen.Client) != screen) return;
             if (_remote && _client == screen.Client) return;
             DeactivateRemote();
@@ -346,7 +347,7 @@ namespace LanHandoff
                     }
                     Rectangle[] sources = Placement.Monitors();
                     LinkedScreen next = _screens.Crossing(bounds, point, _lastX, _lastY,Array.IndexOf(sources,bounds));
-                    if (next != null && next.Client.IsConnected &&
+                    if (next != null && next.Device.Options.Mouse && next.Client.IsConnected &&
                         (Control.MouseButtons & (MouseButtons.Left | MouseButtons.Right | MouseButtons.Middle)) == 0)
                     {
                         _placement=SideFor(point.X>=bounds.Right-2 && point.X>_lastX?1:point.X<=bounds.Left+1 && point.X<_lastX?0:point.Y<=bounds.Top+1?2:3);
@@ -624,11 +625,16 @@ namespace LanHandoff
 
             TargetServer server = null;
             server = new TargetServer(
-                (message, error) => Post(delegate { if (_server == server) SetStatus(message, error); }),
+                (message, error) => Post(delegate { if (_server == server)
+                {
+                    SetStatus(message,error);
+                    if(!error || message.StartsWith("Основной ПК отключился")) LogEvent(message);
+                } }),
                 text => ReceiveClipboardText(server.Clipboard, text));
             try
             {
-                server.Identify = (index, id) => Post(delegate { if (_server == server) IdentifyMonitor(index, id); });
+                server.Identify = (index, id) => Post(delegate { if (_server == server && server.Access.Mouse) IdentifyMonitor(index, id); });
+                if(_store!=null) server.Access=_store.Prefs.Controller;
                 server.Start((int)_portBox.Value, false, _remember.Checked ? _store : null);
                 if (_store != null)
                 {
@@ -684,7 +690,7 @@ namespace LanHandoff
         private void UpdateTrayStatus()
         {
             ClipboardSession session = CurrentClipboard;
-            if (session != null) session.SetLocal(_clipboardCheck.Checked);
+            if (session != null) session.SetLocal(_clipboardCheck.Checked && CanClipboard());
             BindTransfers();
             UpdateDashboard();
             if (_trayIcon == null) return;
@@ -774,6 +780,11 @@ namespace LanHandoff
             const int WM_CLIPBOARDUPDATE = 0x031D;
             if (message.Msg == WM_CLIPBOARDUPDATE && _clipboardCheck != null) Post(CheckClipboard);
             base.WndProc(ref message);
+            if(message.Msg==0x218 && message.WParam.ToInt32()==4)
+            {
+                if(_hooks!=null) _hooks.DeactivateRemote();
+                if(_server!=null) _server.ResetInput();
+            }
             if(_store!=null && (message.Msg==0x7E || (message.Msg==0x218 && (message.WParam.ToInt32()==18 || message.WParam.ToInt32()==7))))
                 Post(NetworkChanged);
         }
@@ -781,6 +792,13 @@ namespace LanHandoff
         private void CheckClipboard()
         {
             _clipboardRetry = false;
+            if(!CanClipboard() || (!_clipboardCheck.Checked && !_offerOnCopy)) return;
+            if(PrivateClipboard())
+            {
+                _lastOffer=NativeMethods.GetClipboardSequenceNumber();
+                if(CurrentClipboard!=null) CurrentClipboard.MarkHandled(_lastOffer);
+                return;
+            }
             if (OfferClipboard(false)) return;
             if (!_clipboardCheck.Checked) return;
             ClipboardSession session = CurrentClipboard;
@@ -813,7 +831,7 @@ namespace LanHandoff
             if (source == null) return;
             Post(delegate
             {
-                if (!_clipboardCheck.Checked || source != CurrentClipboard || !source.Enabled) return;
+                if (!CanClipboard() || PrivateClipboard() || !_clipboardCheck.Checked || source != CurrentClipboard || !source.Enabled) return;
                 try
                 {
                     if (string.IsNullOrEmpty(text)) Clipboard.Clear();

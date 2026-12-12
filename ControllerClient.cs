@@ -11,6 +11,8 @@ namespace LanHandoff
 {
     internal sealed class ControllerClient : IDisposable
     {
+        public DeviceOptions Access=new DeviceOptions();
+        public LinkQuality Metrics { get { var session=_channel; return session==null?null:session.Quality; } }
         private readonly Action<int> _returnControl;
         private readonly Action<string> _clipboardReceived;
         private readonly Action<string> _disconnected;
@@ -103,7 +105,9 @@ namespace LanHandoff
                         Paired = new Device { Host = host, Port = port, Pin = fingerprint, Secret = secret };
                     }
                     Displays = Placement.ReadDisplays(reader);
-                    _channel = new SessionChannel(_client);
+                    if(saved!=null) Access=saved.Options;
+                    else if(Paired!=null) Access=Paired.Options;
+                    _channel = new SessionChannel(_client,Access);
                     Task.Factory.StartNew(delegate { Receive(ssl, reader, writer); }, CancellationToken.None,
                         TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
@@ -148,6 +152,8 @@ namespace LanHandoff
 
         public void Enqueue(InputPacket packet)
         {
+            if(packet.Type==WireMessage.Key && !Access.Keyboard) return;
+            if((packet.Type==WireMessage.MouseMove || packet.Type==WireMessage.MouseButton || packet.Type==WireMessage.MouseWheel) && !Access.Mouse) return;
             if (IsConnected) _channel.Send(packet);
         }
 

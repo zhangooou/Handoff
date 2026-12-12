@@ -50,6 +50,10 @@ namespace LanHandoff
         private Rectangle _entryBounds;
         public Action<int, int> Identify;
         private bool _remote;
+        public DeviceOptions Access=new DeviceOptions();
+        private readonly object _inputLock=new object();
+        public void ResetInput(){ lock(_inputLock) ReleaseAllKeys(); }
+        public LinkQuality Metrics { get {var session=_channel;return session==null?null:session.Quality;} }
 
         public TargetServer(Action<string, bool> status, Action<string> clipboardReceived)
         {
@@ -156,7 +160,7 @@ namespace LanHandoff
                                     issued = _store.Issue();
                                     TrustedOnly = true;
                                 }
-                                session = new SessionChannel(client);
+                                session = new SessionChannel(client,Access);
                                 _channel = session;
                             }
                         }
@@ -190,7 +194,7 @@ namespace LanHandoff
                 if (session != null)
                 {
                     session.Dispose();
-                    ReleaseAllKeys();
+                    ResetInput();
                 }
                 lock (_gate)
                 {
@@ -224,17 +228,20 @@ namespace LanHandoff
                     _entryBounds = monitors[Placement.Index(target, monitors.Length)];
                     Point entry = ScreenEdge.Entry(_entryBounds, edge, position);
                     _lastProbe = Environment.TickCount-50;
-                    _remote = true;
-                    NativeMethods.SetCursorPos(entry.X, entry.Y);
+                    lock(_inputLock)
+                    {
+                        _remote = true;
+                        if(Access.Mouse) NativeMethods.SetCursorPos(entry.X, entry.Y);
+                    }
                     break;
                 case WireMessage.MouseMove:
                     int dx = reader.ReadInt32(), dy = reader.ReadInt32();
-                    if (_remote) ApplyMouseMove(dx, dy);
+                    lock(_inputLock) if (_remote && Access.Mouse) ApplyMouseMove(dx, dy);
                     break;
                 case WireMessage.MouseButton:
                     int button = reader.ReadInt32();
                     bool pressed = reader.ReadBoolean();
-                    if (_remote && button >= 1 && button <= 3)
+                    lock(_inputLock) if (_remote && Access.Mouse && button >= 1 && button <= 3)
                     {
                         if (pressed) _heldButtons.Add(button); else _heldButtons.Remove(button);
                         ApplyMouseButton(button, pressed);
@@ -243,7 +250,7 @@ namespace LanHandoff
                 case WireMessage.Key:
                     int key = reader.ReadInt32();
                     bool down = reader.ReadBoolean();
-                    if (_remote && key > 0 && key < 255)
+                    lock(_inputLock) if (_remote && Access.Keyboard && key > 0 && key < 255)
                     {
                         if (down) _heldKeys.Add(key); else _heldKeys.Remove(key);
                         ApplyKey(key, down);
@@ -251,13 +258,14 @@ namespace LanHandoff
                     break;
                 case WireMessage.MouseWheel:
                     int delta = reader.ReadInt32();
-                    if (_remote) ApplyMouseWheel(delta);
+                    lock(_inputLock) if (_remote && Access.Mouse) ApplyMouseWheel(delta);
                     break;
                 case WireMessage.ReleaseAll:
-                    ReleaseAllKeys();
+                    ResetInput();
                     break;
                 case WireMessage.ClipboardText:
-                    _clipboardReceived(WireProtocol.ReadClipboardText(reader));
+                    string text=WireProtocol.ReadClipboardText(reader);
+                    if(Access.Clipboard) _clipboardReceived(text);
                     break;
                 default:
                     throw new InvalidDataException("Неизвестное сетевое сообщение.");

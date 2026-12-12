@@ -7,7 +7,10 @@ namespace LanHandoff
     {
         private double _mean, _variation;
         private long _last;
-        private int _samples;
+        private int _samples,_gaps;
+        private readonly System.Collections.Generic.Queue<double> _history=new System.Collections.Generic.Queue<double>();
+        public double[] Samples(){lock(this) return _history.ToArray();}
+        public string Detail {get {lock(this) return "Разброс "+_variation.ToString("0.0")+" мс   ·   Пропуски "+_gaps;}}
 
         public void Record(long start, long now)
         {
@@ -22,6 +25,9 @@ namespace LanHandoff
                     _variation += (Math.Abs(ms - _mean) - _variation) / 4;
                     _mean += (ms - _mean) / 4;
                 }
+                if(_last!=0 && now-_last>2*Stopwatch.Frequency) _gaps++;
+                if(_history.Count==60) _history.Dequeue();
+                _history.Enqueue(ms);
                 _last = now;
                 _samples++;
             }

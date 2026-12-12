@@ -67,6 +67,7 @@ namespace LanHandoff
             pipe.Finished=(job,ok,detail)=>Post(delegate
             {
                 RecordTransfer(new TransferRecord {Name=job.Label,Size=job.Total,Peer=name,Sending=job.Sending,Success=ok,Utc=DateTime.UtcNow});
+                Notify(detail+" · "+job.Label);
                 SetStatus(detail+" · "+job.Label,!ok);
             });
         }

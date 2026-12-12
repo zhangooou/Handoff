@@ -69,6 +69,7 @@ namespace LanHandoff
                 for (int i = 0; i < count; i++)
                     Devices.Add(new Device { Host = r.ReadString(), Port = r.ReadInt32(), Pin = r.ReadString(),
                         Secret = Blob(r,32), Side = (PeerPlacement)r.ReadInt32() });
+                foreach(Device existing in Devices) existing.Options.Restore=existing.Pin==Preferred;
                 // Earlier profiles ended immediately after the device list.
                 if (r.BaseStream.Position < r.BaseStream.Length)
                     foreach (Device d in Devices)
@@ -191,13 +192,22 @@ namespace LanHandoff
             }
         }
 
+        public void RevokeController()
+        {
+            lock(this)
+            {
+                _allowed=null; _certificate=null; Receiver=false;
+                Save();
+            }
+        }
+
         public void Forget()
         {
             lock (this)
             {
                 _allowed = _certificate = null;
                 Automatic = false; Preferred = "";
-                Devices.Clear();
+                Devices.Clear(); Prefs.Spaces.Clear();
                 Save();
             }
         }

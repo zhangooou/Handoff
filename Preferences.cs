@@ -14,6 +14,8 @@ namespace LanHandoff
     public sealed class Preferences
     {
         public DeviceOptions Controller=new DeviceOptions();
+        public int Backdrop=2;
+        public string Wallpaper="";
         public int Delay, Corner, Modifier, Color;
         public bool SystemTheme, AutoImage, AutoFormat;
         public bool Notify=true;

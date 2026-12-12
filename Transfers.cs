@@ -11,12 +11,13 @@ namespace LanHandoff
     {
         public const int Limit = 32 * 1024 * 1024;
         public string Name;
-        public int Width, Height, Size;
+        public int Width, Height, Size, Format;
         public byte[] Data;
         public bool IsImage { get { return Width != 0; } }
 
         public void Validate()
         {
+            if(Format<0 || Format>2 || (Format!=0 && (IsImage || Size>2*WireProtocol.MaxClipboardBytes+8))) throw new InvalidDataException();
             if (Size < 0 || Size > Limit || Width < 0 || Height < 0 || Width > 8192 || Height > 8192 ||
                 (IsImage && (Height == 0 || Width * Height * 4 != Size)) || (!IsImage && Height != 0))
                 throw new InvalidDataException("Допустимо до 32 МБ и 8192 пикселей по стороне.");
@@ -91,12 +92,15 @@ namespace LanHandoff
         public Action<Attachment> Offer, Received;
         public Action<Attachment, bool> Finished;
 
+        public DeviceOptions Access=new DeviceOptions();
+        public bool Permitted(Attachment item) {return item.IsImage || item.Format!=0?Access.Clipboard:Access.Files;}
         public readonly FilePipe Files;
         public Transfers(Action<InputPacket> queue) { _queue = queue; Files=new FilePipe(queue); }
 
         public void Start(Attachment a)
         {
             a.Validate();
+            if(!Permitted(a)) throw new IOException("Обмен отключён в правах устройства.");
             if (a.Data == null || a.Data.Length != a.Size) throw new InvalidDataException();
             lock (this)
             {
@@ -137,7 +141,7 @@ namespace LanHandoff
             writer.Write(name);
             writer.Write(a.Size);
             writer.Write(a.Width);
-            writer.Write(a.Height);
+            writer.Write(a.Height); writer.Write(a.Format);
         }
 
         // Schedule only one block at a time so key events can pass between blocks.
@@ -161,13 +165,13 @@ namespace LanHandoff
                 int n = reader.ReadInt32();
                 if (n < 1 || n > 512 || _incoming != null) throw new InvalidDataException();
                 Attachment a = new Attachment { Name = new UTF8Encoding(false, true).GetString(reader.ReadBytes(n)),
-                    Size = reader.ReadInt32(), Width = reader.ReadInt32(), Height = reader.ReadInt32() };
+                    Size = reader.ReadInt32(), Width = reader.ReadInt32(), Height = reader.ReadInt32(), Format=reader.ReadInt32() };
                 a.Validate();
                 _incoming = a;
                 _received = 0;
                 _delivered = false;
                 var offer = Offer;
-                if (offer == null) Decide(a, false); else offer(a);
+                if (offer == null || !Permitted(a)) Decide(a, false); else offer(a);
             }
             else if (type == WireMessage.Block)
             {

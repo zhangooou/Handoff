@@ -147,7 +147,7 @@ namespace LanHandoff
             ControllerClient client = NewController();
             _joining = client;
             bool first=_hooks==null;
-            if(first) { _connecting=true; _targetMode.Enabled=_connectButton.Enabled=false; }
+            if(first) { _connecting=true; _controllerMode.Enabled=_targetMode.Enabled=_connectButton.Enabled=false; }
             SetStatus("Подключение " + d.Host + "…", false);
             try
             {
@@ -165,7 +165,7 @@ namespace LanHandoff
                 if(side!=d.Side) d.Layout.Free=false;
                 _screens.Add(new LinkedScreen(client, d, side));
                 d.Side = side;
-                if(first) { SelectScreen(_screens.Find(client)); _connectButton.Text="Отключить"; }
+                if(first) { _controllerMode.Enabled=false; SelectScreen(_screens.Find(client)); _connectButton.Text="Отключить"; }
                 LogEvent((restoreHost==null?"Подключён · ":"Восстановлен · ")+d.Caption);
                 _map.Invalidate();
                 SetStatus("Подключён " + d.Host + " · " + Directions[(int)side], false);
@@ -183,7 +183,7 @@ namespace LanHandoff
             {
                 if (_screens.Find(client) == null) client.Dispose();
                 if (_joining == client) _joining = null;
-                if(first) { _connecting=false; if(!IsDisposed){ _targetMode.Enabled=_controller==null; _connectButton.Enabled=true; } }
+                if(first) { _connecting=false; if(!IsDisposed){ _controllerMode.Enabled=_targetMode.Enabled=_controller==null; _connectButton.Enabled=true; } }
                 if (!IsDisposed) UpdateTrayStatus();
             }
         }

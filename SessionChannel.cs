@@ -19,9 +19,13 @@ namespace LanHandoff
         public readonly ClipboardSession Clipboard;
         public readonly Transfers Transfers;
 
-        public SessionChannel(TcpClient client)
+        private readonly DeviceOptions _access;
+        public SessionChannel(TcpClient client,DeviceOptions options=null)
         {
+            _access=options??new DeviceOptions();
             Transfers = new Transfers(Send);
+            Transfers.Access=_access;
+            Transfers.Files.Allowed=()=>_access.Files;
             _client = client;
             _client.ReceiveTimeout = _client.SendTimeout = TimeoutMs;
             Clipboard = new ClipboardSession(enabled =>
@@ -77,7 +81,7 @@ namespace LanHandoff
                     }
                     InputPacket packet = _queue.Take(Math.Max(0, HeartbeatMs - (int)clock.ElapsedMilliseconds));
                     if (packet == null) continue;
-                    if (packet.Type == WireMessage.ClipboardText && !Clipboard.Enabled) continue;
+                    if (packet.Type == WireMessage.ClipboardText && (!Clipboard.Enabled || !_access.Clipboard)) continue;
                     WritePacket(writer, packet);
                     if (packet.Type == WireMessage.Block) Transfers.AfterBlock();
                 }

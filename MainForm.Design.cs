@@ -84,6 +84,7 @@ namespace LanHandoff
             _viewport=Add(this,new Panel { Dock=DockStyle.Fill,AutoScroll=true });
             _page=Add(_viewport,new Panel { BackColor=Canvas,Margin=Padding.Empty });
             _page.Paint+=PaintHeader;
+            Sidebar();
             _nav=Add(_page,new Sheet(PanelInk){Radius=10});
             _controllerMode=Add(_nav,new ModeButton("Управление"){Checked=true});
             _targetMode=Add(_nav,new ModeButton("Приём"));
@@ -162,7 +163,7 @@ namespace LanHandoff
             _targetMode.CheckedChanged+=delegate { UpdateMode(); };
             _viewport.SizeChanged+=delegate { ArrangeDashboard(); };
             MinimumSize=new Size(Px(590),Px(480));
-            ClientSize=new Size(Math.Min(Px(1140),Screen.PrimaryScreen.WorkingArea.Width-32),
+            ClientSize=new Size(Math.Min(Px(1320),Screen.PrimaryScreen.WorkingArea.Width-32),
                 Math.Min(Px(782),Screen.PrimaryScreen.WorkingArea.Height-60));
             UpdateMode();
             ArrangeDashboard();
@@ -179,12 +180,7 @@ namespace LanHandoff
         private void PaintHeader(object sender,PaintEventArgs e)
         {
             var g=e.Graphics;
-            int x=Px(_page.Width/_unit<885?18:32);
-            using (var border=new Pen(Line)) g.DrawLine(border,0,Px(74),_page.Width,Px(74));
-            BrandArtwork.DrawMark(g,new RectangleF(x,Px(19),Px(36),Px(36)),false);
-            using(var f=Face(15,true))
-                TextRenderer.DrawText(g,"LanHandoff",f,new Rectangle(x+Px(46),0,Px(140),Px(74)),Ink,
-                    TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine);
+            using(var border=new Pen(Line)) g.DrawLine(border,0,Px(74),_page.Width,Px(74));
         }
 
         private int Px(int value) { return (int)Math.Round(value*_unit); }
@@ -201,33 +197,38 @@ namespace LanHandoff
             try
             {
                 int vw=(int)(_viewport.Width/_unit), vh=(int)(_viewport.Height/_unit);
+                int rail=vw>=1110?190:60;
+                vw-=rail;
                 bool narrow=vw<905;
-                int margin=narrow?18:32;
+                int margin=narrow?16:24;
                 int extra=narrow?0:Math.Max(-72,Math.Min(300,vh-784));
                 int mapH=364+extra;
-                int navH=vw<730?118:74;
+                int navH=vw<655?118:74;
                 int y=navH+100;
                 int height=y+mapH+244+(narrow?568:0);
                 bool scroll=height>vh;
                 if (_viewport.AutoScroll!=scroll) _viewport.AutoScroll=scroll;
                 if (!scroll) _page.Top=0;
                 int width=Math.Min(1480,vw-(scroll?24:2));
-                width=Math.Max(536,width);
+                width=Math.Max(510,width);
                 int body=width-2*margin;
                 int left=narrow?body:body-325;
                 int right=narrow?body:305;
+                LayoutRail(rail,height);
+                width+=rail; margin+=rail;
                 int rx=narrow?margin:margin+left+20;
                 int ry=narrow?y+mapH+208:y;
                 _page.Size=new Size(Px(width),Px(height));
                 _page.Left=Math.Max(0,(_viewport.ClientSize.Width-_page.Width)/2);
-                At(_nav,vw<730?margin:margin+201,vw<730?76:15,254,44);
+                At(_nav,margin,15,254,44);
                 At(_controllerMode,4,4,143,36);At(_targetMode,148,4,102,36);
-                At(_expand,width-margin-40,17,40,40);
-                At(_options,width-margin-190,17,140,40);
-                At(_share,width-margin-332,17,132,40);
+                int end=width-margin+rail;
+                At(_expand,end-40,17,40,40);
+                At(_options,end-190,17,140,40);
+                At(_share,vw<655?margin:end-332,vw<655?72:17,132,40);
                 At(_heading,margin,navH+15,body-170,40);
                 At(_help,margin,navH+57,body,26);
-                At(_stateLabel,width-margin-175,navH+18,175,34);
+                At(_stateLabel,end-175,navH+18,175,34);
                 At(_canvasCard,margin,y,left,mapH);
                 At(_map,9,10,left-18,mapH-78);
                 At(_receiveHint,20,12,left-40,mapH-90);
@@ -263,7 +264,7 @@ namespace LanHandoff
                 At(_clipboardHint,21,74,full,21); At(_game,21,99,full,28); At(_fullGuard,21,130,full,28);
                 At(_guardHint,21,158,full,23);
                 _guardHint.Visible=extra>=-28;
-                At(_statusLabel,margin,height-40,body-190,35); At(_shortcut,width-margin-197,height-40,197,35);
+                At(_statusLabel,margin,height-40,body-190,35); At(_shortcut,end-197,height-40,197,35);
                 _page.Invalidate();
             }
             finally { _page.ResumeLayout(true); _arranging=false; }
@@ -286,6 +287,8 @@ namespace LanHandoff
 
         private void UpdateDashboard()
         {
+            var active=_hooks==null?null:_hooks.Active;
+            if(active!=_highlight){ _highlight=active;_map.Invalidate(); }
             bool live=_controller!=null && _controller.IsConnected;
             bool listener=_server!=null && _server.IsRunning;
             bool linked=live || (listener && _server.IsClientConnected);
@@ -296,6 +299,7 @@ namespace LanHandoff
             _portBox.Enabled=!_connecting && !live && !listener;
             _ipBox.ReadOnly=_codeBox.ReadOnly=_connecting || live;
             _game.Enabled=_fullGuard.Enabled=!receiver;
+            _clipboardCheck.Enabled=CanClipboard();
             _map.Enabled=!_connecting;
             if (_connectedView!=live || _selectedHost.Text=="")
             {
@@ -306,7 +310,7 @@ namespace LanHandoff
             }
             if (live)
             {
-                _selectedHost.Text="Экран "+(Current==null?2:Current.Number)+"   ·   "+_ipBox.Text;
+                _selectedHost.Text="Экран "+(Current==null?2:Current.Number)+"   ·   "+(Current==null?_ipBox.Text:Current.Device.Caption);
                 _selectedInfo.Text=Dimensions(RemoteSize(Plan,Current))+"    ·    "+Directions[(int)SelectedPlacement()]+"    ·    "+_controller.Quality;
                 var prefs=_store==null?new Preferences():_store.Prefs;
                 _selectedNote.Text="Переход    "+Chord(prefs.KeysForScreen[(Current==null?2:Current.Number)-1]|prefs.ShortcutModifiers)+"    ·    Назад    "+Chord(prefs.KeysForScreen[0]|prefs.ShortcutModifiers);
@@ -319,7 +323,7 @@ namespace LanHandoff
             _remember.Enabled=_store!=null && !_connecting && _server==null && _controller==null;
             _options.Enabled=_store!=null && !_connecting;
             var clip=CurrentClipboard;
-            _clipboardHint.Text=!_clipboardCheck.Checked?"Текст до 512 КБ":clip==null?"Ожидание подключения":
+            _clipboardHint.Text=!CanClipboard()?"Отключён в правах устройства":!_clipboardCheck.Checked?"Текст до 512 КБ":clip==null?"Ожидание подключения":
                 clip.Enabled?"Обмен включён":"Включите на обоих ПК";
             string code=listener?_server.PairingCode:null;
             _pairingCode.Text=code??NoCode;
@@ -362,7 +366,7 @@ namespace LanHandoff
             return base.ProcessCmdKey(ref msg,keyData);
         }
 
-        private void ReleaseDesignResources() { _toolTips.Dispose(); Icon=null; _brandIcon.Dispose(); }
+        private void ReleaseDesignResources() { if(_small!=null) _small.Dispose(); foreach(var pic in _wallpapers.Values) pic.Dispose(); _toolTips.Dispose(); Icon=null; _brandIcon.Dispose(); }
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr handle);
         private static Icon CreateBrandIcon()
         {

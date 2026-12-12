@@ -28,7 +28,7 @@ namespace LanHandoff
             {
                 _store = new DeviceStore(Path.Combine(Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData), "LanHandoff"));
-                ApplyPalette(_store.Light, _store.AccentIndex);
+                ApplyAppearance();
                 _loading = true;
                 _game.Checked = _store.Game;
                 _fullGuard.Checked = _store.Fullscreen;
@@ -41,11 +41,6 @@ namespace LanHandoff
                 _retry = _store.Automatic;
                 UpdateTrayStatus();
                 if (_store.AutoUpdate) CheckUpdates(null);
-                if(!_store.Devices.Exists(x=>x.Options.Restore))
-                {
-                    var previous=_store.Devices.Find(x=>x.Pin==_store.Preferred);
-                    if(previous!=null) previous.Options.Restore=true;
-                }
                 if (_retry && _store.Receiver && _store.HasController)
                 {
                     _retry = false;
@@ -151,6 +146,7 @@ namespace LanHandoff
             if(DateTime.UtcNow>=_addressCheck)
             {
                 _addressCheck=DateTime.UtcNow.AddSeconds(8);
+                if(_store.Prefs.SystemTheme && WindowsLight()!=LightMode) ApplyAppearance();
                 string ip=GetPreferredLocalIPv4();
                 if(_localIp.Text!=ip) { _localIp.Text=ip; UpdateDiscovery(); }
             }
@@ -175,6 +171,7 @@ namespace LanHandoff
         private void LogEvent(string message)
         {
             if(_store==null) return;
+            Notify(message);
             lock(_store)
             {
                 var events=_store.Prefs.Events;
@@ -224,17 +221,29 @@ namespace LanHandoff
                 var games = ToolButton("Клавиши и игры", 155);
                 games.Click += delegate { ControlsDialog(); };
                 var light = Option("Светлая тема", _store.Light);
+                var system=Option("Тема Windows",_store.Prefs.SystemTheme);
+                var notice=Option("Показывать уведомления",_store.Prefs.Notify);
+                var hex=new TextBox { Text=_store.Prefs.Color==0?"":"#"+(_store.Prefs.Color&0xffffff).ToString("X6"),
+                    Width=104,MaxLength=7,ForeColor=Ink,BackColor=InputFill,Margin=new Padding(6,8,6,0) };
+                var material=new ComboBox {Width=134,DropDownStyle=ComboBoxStyle.DropDownList,BackColor=InputFill,ForeColor=Ink,Margin=new Padding(6,8,0,0)};
+                material.Items.AddRange(new[]{"Обычное","Mica","Acrylic"});
+                material.SelectedIndex=_store.Prefs.Backdrop-1;
+                var style=new FlowLayoutPanel {AutoSize=true,WrapContents=false};
+                var label=new Label {Text="HEX",AutoSize=true,Margin=new Padding(4,10,0,0)};
+                style.Controls.AddRange(new Control[]{system,label,hex,material});
+                light.Enabled=!system.Checked;
+                system.CheckedChanged+=delegate { light.Enabled=!system.Checked; };
                 int accentIndex = _store.AccentIndex;
                 var accent = new AppButton("Акцент · " + AccentNames[accentIndex]) { Drop = true, Width=190, Height=34 };
                 accent.Click += delegate
                 {
-                    Choose(accent, AccentNames, accentIndex, i => { accentIndex=i; accent.Text="Акцент · " + AccentNames[i]; });
+                    Choose(accent, AccentNames, accentIndex, i => { accentIndex=i; hex.Clear(); accent.Text="Акцент · " + AccentNames[i]; });
                 };
                 var appearance = new FlowLayoutPanel { AutoSize=true, WrapContents=false };
                 appearance.Controls.AddRange(new Control[] { light, accent });
                 var pointer = Option("Выравнивать скорость мыши по разрешению экранов", _store.MatchPointer);
                 var discover = Option("Объявлять адрес в локальной сети при приёме", _store.Discoverable);
-                var automatic = Option("Восстанавливать сохранённую пару при запуске и обрыве", _store.Automatic);
+                var automatic = Option("Восстанавливать группу при запуске и обрыве", _store.Automatic);
                 var startup = Option("Открывать LanHandoff при входе в Windows", File.Exists(Shortcut));
                 var updates = Option("Обновлять EXE через GitHub", _store.AutoUpdate);
                 var check = ToolButton("Проверить · " + Updates.Current.ToString(3), 180);
@@ -244,7 +253,7 @@ namespace LanHandoff
                 var forget = Option("Забыть все пары и отключить восстановление", false);
                 forget.Enabled = _controller == null && _server == null && !_connecting;
                 int rowWidth = Math.Max(492, Math.Max(automatic.Width, pointer.Width));
-                pointer.Width = discover.Width = automatic.Width = startup.Width = forget.Width = rowWidth;
+                notice.Width = pointer.Width = discover.Width = automatic.Width = startup.Width = forget.Width = rowWidth;
                 appearance.Margin = updateRow.Margin = Padding.Empty;
                 light.Width = updates.Width = rowWidth - 214;
                 accent.Margin = check.Margin = new Padding(24, 3, 0, 3);
@@ -257,19 +266,27 @@ namespace LanHandoff
                 var actions = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0,10,0,0) };
                 ok.Margin = new Padding(rowWidth - 395, 3, 3, 3);
                 actions.Controls.AddRange(new Control[]{ games, ok, cancel });
-                layout.Controls.AddRange(new Control[] { appearance, pointer, discover, automatic, startup, updateRow, forget, actions });
+                layout.Controls.AddRange(new Control[] { appearance, style, notice, pointer, discover, automatic, startup, updateRow, forget, actions });
                 box.Controls.Add(layout);
                 box.CancelButton = cancel;
                 if (box.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
+                    int color=0;
+                    if(hex.Text!="" && (!System.Text.RegularExpressions.Regex.IsMatch(hex.Text,"^#?[a-fA-F0-9]{6}$") ||
+                        !int.TryParse(hex.Text.TrimStart('#'),System.Globalization.NumberStyles.HexNumber,null,out color)))
+                    { MessageBox.Show(this,"Введите цвет в формате #11AADD."); return; }
+                    _store.Prefs.Color=hex.Text==""?0:Color.FromArgb(255,Color.FromArgb(color)).ToArgb();
+                    _store.Prefs.Backdrop=material.SelectedIndex+1;
+                    _store.Prefs.SystemTheme=system.Checked;
+                    _store.Prefs.Notify=notice.Checked;
                     SetStartup(startup.Checked);
                     bool enableUpdates = updates.Checked && !_store.AutoUpdate;
                     _store.AutoUpdate = updates.Checked;
                     if (!_manualUpdate && !updates.Checked) _pendingUpdate = null;
                     _store.Light = light.Checked;
                     _store.AccentIndex = accentIndex;
-                    ApplyPalette(_store.Light, _store.AccentIndex);
+                    ApplyAppearance();
                     _store.MatchPointer = pointer.Checked;
                     _store.Discoverable = discover.Checked;
                     _store.Automatic = automatic.Checked;

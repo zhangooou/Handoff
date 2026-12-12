@@ -478,6 +478,20 @@ namespace LanHandoff
                 using(var stroke=new Pen(selected?Mix(Accent,Ink,30):Mix(PanelInk,Muted,55),1.2f))
                 {
                     g.FillPath(fill,path);
+                    var picture=_owner.Wallpaper(index==0?(_owner._store==null?"":_owner._store.Prefs.Wallpaper):
+                        linked==null?"":linked.Device.Options.Wallpaper);
+                    if(picture!=null)
+                    {
+                        var state=g.Save();
+                        g.SetClip(path); g.DrawImage(picture,frame);
+                        using(var tint=new SolidBrush(Color.FromArgb(162,selected?Accent:PanelInk))) g.FillPath(tint,path);
+                        g.Restore(state);
+                    }
+                    if(_owner._screens.Count>0 && (index==0?_owner._highlight==null:linked!=null && linked.Client==_owner._highlight))
+                    {
+                        stroke.Width=3;stroke.Color=selected?DarkText:Accent;
+                        using(var live=new SolidBrush(stroke.Color))g.FillEllipse(live,frame.Left+10,frame.Top+10,8,8);
+                    }
                     g.DrawPath(stroke,path);
                 }
                 Color fg=selected?DarkText:Ink;
@@ -490,7 +504,7 @@ namespace LanHandoff
                     TextRenderer.DrawText(g,number.ToString(),font,rect,fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
                 if (label)
                 {
-                    string caption=index==0?"Этот ПК":linked==null?"Второй ПК":linked.Device.Host;
+                    string caption=index==0?"Этот ПК":linked==null?"Второй ПК":linked.Device.Caption;
                     rect.Y=rect.Y+rect.Height/2+(int)(fontSize*.49f);
                     rect.Height=22;
                     using(var f=new Font("Segoe UI Semibold",13,GraphicsUnit.Pixel))

@@ -103,17 +103,21 @@ namespace LanHandoff
             };
             next.Received = a => Post(delegate
             {
-                if (Connected(next)) FinishTransfer(next, a, destination, senderName);
+                if (Connected(next) && next.Permitted(a)) FinishTransfer(next, a, destination, senderName);
+                else next.Complete(a,false);
                 destination = null;
             });
             next.Offer = a => Post(delegate
             {
                 if (!Connected(next)) { next.Decide(a, false); return; }
-                if (!Visible) ShowFromTray();
+                bool auto=next==_transfers && AutoFormat(a) && !PrivateClipboard();
+                if (!auto && !Visible) ShowFromTray();
                 bool accept = false;
                 try
                 {
-                    if (a.IsImage) accept = Ask(senderName + " • Принять изображение " + a.Width + " × " + a.Height + " в буфер обмена?");
+                    if(auto) accept=true;
+                    else if(a.Format!=0) accept=Ask(senderName+" · Принять форматированный текст в буфер?");
+                    else if (a.IsImage) accept = Ask(senderName + " • Принять изображение " + a.Width + " × " + a.Height + " в буфер обмена?");
                     else
                     {
                         using (var save = new SaveFileDialog { Title = senderName + "  ·  Входящий файл  ·  " + FormatSize(a.Size),
@@ -159,21 +163,33 @@ namespace LanHandoff
             Transfers target = _transfers;
             if (target == null) return false;
             uint sequence = NativeMethods.GetClipboardSequenceNumber();
-            if (!manual && (!_offerOnCopy || sequence == _lastOffer)) return false;
+            bool auto=CurrentClipboard!=null && CurrentClipboard.Enabled && _store!=null;
+            if (!manual && ((!_offerOnCopy && !auto) || sequence == _lastOffer)) return false;
+            if(manual && PrivateClipboard()) {SetStatus("Буфер исключён для этого приложения.",true);return true;}
             try
             {
                 _lastOffer = sequence;
-                if (Clipboard.ContainsFileDropList())
+                if ((manual || _offerOnCopy) && Clipboard.ContainsFileDropList())
                 {
                     StringCollection paths = Clipboard.GetFileDropList();
                     if(paths.Count>0) { var files=new string[paths.Count]; paths.CopyTo(files,0); OfferFiles(files); }
                     return true;
                 }
-                if (Clipboard.ContainsImage())
+                if((manual || _offerOnCopy || (auto && _store.Prefs.AutoFormat)) && target.Access.Clipboard)
+                {
+                    var formatted=FormattedClipboard();
+                    if(formatted!=null)
+                    {
+                        if((!manual && AutoFormat(formatted)) || Ask("Отправить текст с форматированием?"))
+                            target.Start(formatted);
+                        return true;
+                    }
+                }
+                if ((manual || _offerOnCopy || (auto && _store.Prefs.AutoImage)) && target.Access.Clipboard && Clipboard.ContainsImage())
                 {
                     using (Image img = Clipboard.GetImage())
                     {
-                        if (img != null && Ask("Отправить изображение " + img.Width + " × " + img.Height + "?") && _transfers == target)
+                        if (img != null && ((!manual && auto && _store.Prefs.AutoImage) || Ask("Отправить изображение " + img.Width + " × " + img.Height + "?")) && _transfers == target)
                         {
                             target.Start(Attachment.FromImage(img));
                             SetStatus("Ожидание ответа получателя.", false);
@@ -192,7 +208,8 @@ namespace LanHandoff
             bool success = false;
             try
             {
-                if (a.IsImage)
+                if(a.Format!=0){ PasteFormatted(a); success=true; }
+                else if (a.IsImage)
                 {
                     using (Bitmap image = a.ToBitmap()) Clipboard.SetImage(image);
                     success = true;
@@ -206,7 +223,7 @@ namespace LanHandoff
                 }
                 _lastOffer = NativeMethods.GetClipboardSequenceNumber();
                 if (CurrentClipboard != null) CurrentClipboard.MarkHandled(_lastOffer);
-                SetStatus(a.IsImage ? "Изображение в буфере. Нажмите Ctrl+V." : "Файл сохранён. " + Path.GetFileName(destination), false);
+                SetStatus(a.Format!=0?"Текст в буфере.":a.IsImage ? "Изображение в буфере. Нажмите Ctrl+V." : "Файл сохранён. " + Path.GetFileName(destination), false);
             }
             catch (Exception ex) { SetStatus((success ? "Файл сохранён. " : "") + ex.Message, true); }
             finally

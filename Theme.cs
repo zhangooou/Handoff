@@ -47,10 +47,10 @@ namespace LanHandoff
             InputFill = Hex(light ? 0xF5F8FC : 0x101620);
             Ink = Hex(light ? 0x182438 : 0xF2F5FA);
             Muted = Hex(light ? 0x506078 : 0xA2AEC1);
-            Accent = LiveInk = Hex((light ? Day : Night)[index]);
+            Accent = LiveInk = _store!=null && _store.Prefs.Color!=0 ? Hex(_store.Prefs.Color) : Hex((light ? Day : Night)[index]);
             AccentTint = Mix(PanelInk, Accent, light ? 10 : 15);
             ErrorInk = Hex(light ? 0xB12C42 : 0xFF968D);
-            DarkText = Hex(light ? 0xFEFEFF : 0x0D1926);
+            DarkText = Hex((Accent.R*299+Accent.G*587+Accent.B*114)<145000 ? 0xFEFEFF : 0x0D1926);
             Recolor(this, old, Palette());
             int dark = light ? 0 : 1;
             NativeMethods.DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int));
@@ -143,6 +143,12 @@ namespace LanHandoff
                     g.DrawLine(pen,12,17,12,21); g.DrawLine(pen,7,21,17,21);
                     if (kind == "identify") { g.DrawLine(pen,11,8,13,7); g.DrawLine(pen,13,7,13,13); }
                 }
+                else if(kind=="devices") {g.DrawRectangle(pen,2,4,15,12);g.DrawRectangle(pen,14,10,8,11);}
+                else if(kind=="clipboard"){g.DrawRectangle(pen,5,5,14,16); g.DrawRectangle(pen,9,2,6,5);g.DrawLine(pen,9,13,15,13);}
+                else if(kind=="mini"){g.DrawRectangle(pen,2,4,20,16);g.DrawRectangle(pen,12,12,7,5);}
+                else if(kind=="layers"){g.DrawPolygon(pen,new[]{new Point(2,8),new Point(12,3),new Point(22,8),new Point(12,13)}); for(int i=12;i<18;i+=5)g.DrawLines(pen,new[]{new Point(2,i),new Point(12,i+5),new Point(22,i)});}
+                else if(kind=="keys"){g.DrawRectangle(pen,2,5,20,14); for(int i=6;i<20;i+=4)g.DrawLine(pen,i,10,i,11);g.DrawLine(pen,8,15,16,15);}
+                else if(kind=="graph"){g.DrawLines(pen,new[]{new Point(2,13),new Point(7,13),new Point(10,4),new Point(15,20),new Point(18,13),new Point(22,13)});}
                 else if (kind == "reset")
                 {
                     g.DrawArc(pen,4,4,16,16,211,280);
@@ -187,7 +193,7 @@ namespace LanHandoff
 
         private sealed class AppButton : Button
         {
-            public bool Primary, Quiet, Drop;
+            public bool Primary, Quiet, Drop, Nav, Selected;
             public string Symbol;
             private bool _hover;
             public AppButton(string text, string symbol = null)
@@ -211,11 +217,12 @@ namespace LanHandoff
                 Color fg = !Enabled ? Hex(0x758399) : Primary ? DarkText : Quiet ? Accent : Ink;
                 Color fill = Primary && Enabled ? (active ? Mix(Accent, Ink, 14) : Accent) :
                     active ? Mix(PanelInk, Accent, 12) : Quiet ? bg : Drop ? InputFill : Mix(PanelInk, Ink, 5);
+                if(Nav){ fg=Selected?Accent:active?Ink:Muted; fill=Selected?AccentTint:active?Mix(PanelInk,Ink,7):PanelInk; }
                 Tile(g,new RectangleF(.5f,.5f,Width-1.1f,Height-1.1f),9,fill,
-                    Focused && ShowFocusCues ? Accent : Primary || Quiet ? fill : Line);
+                    Focused && ShowFocusCues ? Accent : Primary || Quiet || Nav ? fill : Line);
                 int sz = (int)(Font.Height*1.05);
                 int text = Text.Length == 0 ? 0 : TextRenderer.MeasureText(g,Text,Font,Size.Empty,TextFormatFlags.NoPadding).Width;
-                int left = Drop ? 12 : (Width - text - (Symbol == null ? 0 : sz + (text == 0 ? 0 : 8)))/2;
+                int left = Nav && text>0?14:Drop ? 12 : (Width - text - (Symbol == null ? 0 : sz + (text == 0 ? 0 : 8)))/2;
                 if (Symbol != null)
                 {
                     Glyph(g,Symbol,Math.Max(sz/2+2,left+sz/2),Height/2,sz,fg);
