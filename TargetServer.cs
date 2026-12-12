@@ -168,7 +168,7 @@ namespace LanHandoff
                                     issued = _store.Issue();
                                     TrustedOnly = true;
                                 }
-                                session = new SessionChannel(client,Access);
+                                session = new SessionChannel(client,Access,TrustedOnly);
                                 _channel = session;
                             }
                         }

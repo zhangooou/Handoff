@@ -47,7 +47,7 @@ namespace LanHandoff
     internal enum WireMessage : byte
     {
         Bundle=30, PullFile=31, FileBytes=32, FileDone=33, CancelFile=34, DropPoint=35,
-        Pair = 26, Resume = 27, Identify = 22, Pong = 25,
+        Pair = 36, Resume = 37, Identify = 22, Pong = 25,
         AuthResult = 2,
         MouseMove = 3,
         MouseButton = 4,
@@ -941,6 +941,11 @@ namespace LanHandoff
             StopController();
             if (_server != null) _server.Dispose();
             _server = null;
+            if(_store!=null)
+            {
+                _store.Prefs.Controller.Resume.Clear(true);
+                foreach(Device peer in _store.Devices) peer.Options.Resume.Clear(true);
+            }
             ReleaseDesignResources();
             ApplyUpdateOnExit();
         }

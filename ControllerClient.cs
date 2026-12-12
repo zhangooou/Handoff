@@ -107,7 +107,7 @@ namespace LanHandoff
                     Displays = Placement.ReadDisplays(reader);
                     if(saved!=null) Access=saved.Options;
                     else if(Paired!=null) Access=Paired.Options;
-                    _channel = new SessionChannel(_client,Access);
+                    _channel = new SessionChannel(_client,Access,saved!=null || Paired!=null);
                     Task.Factory.StartNew(delegate { Receive(ssl, reader, writer); }, CancellationToken.None,
                         TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }

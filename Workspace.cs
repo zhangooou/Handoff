@@ -187,6 +187,7 @@ namespace LanHandoff
                     {
                         for(int i=0;i<4;i++) if(_screens[i]!=null && _screens[i].Device==device)
                             RemoveScreen(_screens[i].Client,"Пара удалена",false);
+                        device.Options.Resume.Clear(true);
                         _store.Devices.Remove(device);
                         if(_store.Preferred==device.Pin) _store.Preferred="";
                     }
@@ -215,6 +216,7 @@ namespace LanHandoff
                     o.Mouse=toggles[0].Checked;o.Keyboard=toggles[1].Checked;
                     o.Clipboard=toggles[2].Checked;o.Files=toggles[3].Checked;o.Restore=toggles[4].Checked;
                     if(!o.Clipboard) _clipboardCheck.Checked=false;
+                    if(!o.Files) o.Resume.Clear();
                     if(d!=null && o.Restore) { _pausedPeers.Remove(d); _retry=_store.Automatic; }
                     foreach(var transfer in AllTransfers())
                         if(transfer!=null && transfer.Access==o && !o.Files) transfer.Files.Cancel();

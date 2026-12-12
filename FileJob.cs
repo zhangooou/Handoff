@@ -8,9 +8,9 @@ namespace LanHandoff
 {
     // The receiver chooses a new destination. Relative paths never contain a drive,
     // network share, alternate stream, traversal component or Windows device name.
-    internal sealed class FileJob
+    internal sealed partial class FileJob
     {
-        internal sealed class Item { public string Name, Source; public long Length; }
+        internal sealed class Item { public string Name, Source; public long Length; public DateTime Modified; }
         public readonly List<Item> Items=new List<Item>();
         private readonly HashSet<string> _names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly Stopwatch Clock=new Stopwatch();
@@ -24,6 +24,7 @@ namespace LanHandoff
         private long _offset;
         private FileStream _stream;
         private string _temp;
+        private readonly List<string> _created=new List<string>();
         public bool Folder { get { return Items.Count!=1 || Items[0].Length<0; } }
         private int _nameBytes;
 
@@ -40,7 +41,7 @@ namespace LanHandoff
                     (stem.Length==4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && "0123456789¹²³".IndexOf(stem[3])>=0))
                     throw new InvalidDataException("Зарезервированное имя Windows.");
             }
-            Items.Add(new Item {Name=name,Length=length,Source=source});
+            Items.Add(new Item {Name=name,Length=length,Source=source,Modified=source==null?DateTime.MinValue:File.GetLastWriteTimeUtc(source)});
             Total=checked(Total+Math.Max(0,length));
         }
 
@@ -70,7 +71,7 @@ namespace LanHandoff
 
         public void Write(BinaryWriter w)
         {
-            w.Write(DropX); w.Write(DropY); w.Write(Display);
+            w.Write(Resuming); w.Write(DropX); w.Write(DropY); w.Write(Display);
             w.Write(Items.Count);
             foreach(var item in Items)
             {
@@ -80,7 +81,7 @@ namespace LanHandoff
         }
         public static FileJob Read(Guid id,BinaryReader r)
         {
-            var job=new FileJob {Id=id};
+            var job=new FileJob {Id=id,Resuming=r.ReadBoolean()};
             job.DropX=r.ReadInt32(); job.DropY=r.ReadInt32(); job.Display=r.ReadInt32();
             if(job.DropX< -1 || job.DropX>65535 || job.DropY<0 || job.DropY>65535) throw new InvalidDataException();
             int count=r.ReadInt32();
@@ -99,6 +100,7 @@ namespace LanHandoff
             Destination=Path.GetFullPath(destination);
             if(Destination.StartsWith(@"\\") || File.Exists(Destination) || Directory.Exists(Destination))
                 throw new IOException("Выберите новое имя в локальной папке.");
+            CheckSpace(Destination,Total);
             string temp=Path.Combine(Path.GetDirectoryName(Destination),".handoff-"+Guid.NewGuid().ToString("N")+".part");
             if(Folder) Directory.CreateDirectory(temp);
             else _stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None);
@@ -114,6 +116,8 @@ namespace LanHandoff
                 if(file.Length<=0) { _index++; continue; }
                 if(_stream==null)
                 {
+                    if(File.GetLastWriteTimeUtc(file.Source)!=file.Modified || (File.GetAttributes(file.Source)&FileAttributes.ReparsePoint)!=0)
+                        throw new IOException("Исходный файл изменился.");
                     _stream=File.OpenRead(file.Source);
                     if(_stream.Length!=file.Length) throw new IOException("Размер файла изменился.");
                 }
@@ -125,6 +129,7 @@ namespace LanHandoff
                     if(read<=0) throw new EndOfStreamException();
                     n+=read;
                 }
+                Account(bytes);
                 Done+=n; _offset+=n;
                 if(_offset==file.Length) Next();
                 return bytes;
@@ -147,32 +152,57 @@ namespace LanHandoff
                 if(_stream==null)
                 {
                     string path=Folder?Path.Combine(_temp,file.Name):_temp;
-                    if(file.Length<0) { Directory.CreateDirectory(path); Next(); continue; }
+                    if(file.Length<0)
+                    {
+                        Directory.CreateDirectory(path);
+                        _created.Add(path);
+                        Next(); continue;
+                    }
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     _stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    if(Folder) _created.Add(path);
                 }
                 if(file.Length==0){ Next(); continue; }
                 if(bytes.Length==0 || bytes.Length>file.Length-_offset) throw new InvalidDataException();
                 _stream.Write(bytes,0,bytes.Length);
+                Account(bytes);
                 Done+=bytes.Length; _offset+=bytes.Length;
                 if(_offset==file.Length) Next();
                 return false;
             }
             if(bytes.Length!=0 || Done!=Total) throw new InvalidDataException();
-            if(Folder) Directory.Move(_temp,Destination); else File.Move(_temp,Destination);
+            if(Folder)
+            {
+                CheckTree(_temp,new HashSet<string>(_created,StringComparer.OrdinalIgnoreCase));
+                Directory.Move(_temp,Destination);
+            }
+            else File.Move(_temp,Destination);
             _temp=null;
             return true;
         }
 
         public void Close()
         {
+            _discarded=true;
             Clock.Stop();
+            if(_hash!=null){_hash.Dispose();_hash=null;}
             try
             {
                 if(_stream!=null) _stream.Dispose();
                 if(_temp!=null)
                 {
-                    if(Folder) Directory.Delete(_temp,true);
+                    if(Folder)
+                    {
+                        // Never recursively delete unrelated contents added while disconnected.
+                        for(int i=_created.Count-1;i>=0;i--)
+                        {
+                            string p=_created[i];
+                            if(!File.Exists(p) && !Directory.Exists(p)) continue;
+                            CheckLocation(p);
+                            if(Directory.Exists(p)) Directory.Delete(p,false); else File.Delete(p);
+                        }
+                        Directory.Delete(_temp,false);
+                    }
                     else File.Delete(_temp);
                 }
             }
@@ -184,6 +214,8 @@ namespace LanHandoff
     internal sealed class FilePipe
     {
         private readonly Action<InputPacket> _queue;
+        public ResumeSlot Checkpoints;
+        private long _requested;
         private FileJob _job;
         private bool _pending, _closed;
         public Func<bool> Allowed=()=>true;
@@ -199,7 +231,7 @@ namespace LanHandoff
 
         private void Send(WireMessage type,byte[] bytes=null)
         {
-            _queue(new InputPacket { Type=type, Job=_job, Bytes=bytes });
+            _queue(new InputPacket { Type=type, Job=_job, Bytes=bytes, Stamp=_job.Done });
         }
 
         public void Start(FileJob job)
@@ -207,8 +239,16 @@ namespace LanHandoff
             lock(this)
             {
                 if(_job!=null || _closed || !Allowed()) throw new IOException("Передача занята или отключена.");
+                if(Checkpoints!=null && Checkpoints.Peek!=null) throw new IOException("Сначала продолжите или отмените прерванную передачу.");
                 _job=job; Send(WireMessage.Bundle);
             }
+        }
+
+        public void Retry(FileJob job)
+        {
+            if(!job.Sending || Checkpoints==null || Checkpoints.Claim(job.Id)!=job) return;
+            try { job.VerifyCheckpoint(); Start(job); }
+            catch { job.Close(); throw; }
         }
 
         public void Accept(FileJob job,string path)
@@ -219,7 +259,12 @@ namespace LanHandoff
                 if(path==null || !Allowed()){ Cancel(); return; }
                 try
                 {
-                    job.Prepare(path); job.Approved=true; job.Clock.Start();
+                    if(job.Resuming)
+                    {
+                        if(job.Suspended || path!=job.Destination) throw new InvalidOperationException();
+                    }
+                    else job.Prepare(path);
+                    job.Approved=true; job.Clock.Start();
                     Send(WireMessage.PullFile);
                 }
                 catch { Cancel(); throw; }
@@ -246,12 +291,32 @@ namespace LanHandoff
             _pending=_job.Paused;
             if(_pending) return;
             if(!_job.Sending) { Send(WireMessage.PullFile); return; }
-            try { Send(WireMessage.FileBytes,_job.Pull()); }
+            try { Send(WireMessage.FileBytes,_job.RequestedBlock(_requested)); }
             catch(Exception ex){ End(false,ex.Message,true); }
         }
 
         public void Cancel(){lock(this) End(false,"Отменено",true);}
-        public void Close(){lock(this){ _closed=true; End(false,"Связь прервана",false); }}
+        public void Close()
+        {
+            lock(this)
+            {
+                _closed=true;
+                if(_job!=null && Checkpoints!=null && Allowed())
+                {
+                    try
+                    {
+                        if(_job.Suspend())
+                        {
+                            Checkpoints.Hold(_job);
+                            _job=null;
+                            return;
+                        }
+                    }
+                    catch(IOException) { }
+                }
+                End(false,"Связь прервана",false);
+            }
+        }
         private void End(bool ok,string message,bool notify)
         {
             var job=_job;
@@ -265,6 +330,7 @@ namespace LanHandoff
         {
             Guid id=new Guid(reader.ReadBytes(16));
             var incoming=type==WireMessage.Bundle?FileJob.Read(id,reader):null;
+            long position=type==WireMessage.PullFile?reader.ReadInt64():0;
             byte[] data=null;
             if(type==WireMessage.FileBytes)
             {
@@ -282,6 +348,15 @@ namespace LanHandoff
                     {
                         _queue(new InputPacket {Type=WireMessage.CancelFile, Job=incoming}); return;
                     }
+                    var saved=Checkpoints==null?null:Checkpoints.Peek;
+                    if(incoming.Resuming)
+                    {
+                        if(saved==null || !saved.SameManifest(incoming) || Checkpoints.Claim(incoming.Id)!=saved)
+                        { _queue(new InputPacket {Type=WireMessage.CancelFile,Job=incoming}); return; }
+                        incoming=saved;
+                    }
+                    else if(saved!=null)
+                    { _queue(new InputPacket {Type=WireMessage.CancelFile,Job=incoming}); return; }
                     _job=incoming;
                     Offer(incoming); return;
                 }
@@ -290,6 +365,7 @@ namespace LanHandoff
                 if(type==WireMessage.CancelFile){ End(false,"Передача отменена",false); return; }
                 if(_job.Sending && type==WireMessage.PullFile)
                 {
+                    _requested=position;
                     if(!_job.Approved){ _job.Approved=true; _job.Clock.Start(); }
                     Advance();
                 }

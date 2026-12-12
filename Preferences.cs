@@ -7,6 +7,7 @@ namespace LanHandoff
     {
         public string Name="", Mac="", Wallpaper="";
         public bool Restore;
+        internal ResumeSlot Resume=new ResumeSlot();
         public int Speed=100, Number;
         public int Disconnects, Reconnects;
         public bool Interrupted;

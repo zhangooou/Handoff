@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace LanHandoff
 {
-    internal static class ControlChannelSelfTest
+    internal static partial class ControlChannelSelfTest
     {
         private static void Check(bool ok, string test)
         {
@@ -40,6 +40,7 @@ namespace LanHandoff
                 var magic=MainForm.MagicPacket("02:34:56:78:9a:bc");
                 Check(magic.Length==102 && magic[5]==255 && magic[6]==2 && magic[101]==188,"wake packet");
                 TestStableNumbers();
+                TestChangedFile();
                 TestManifest();
                 TestPackets();
                 TestGeometry();
@@ -65,6 +66,7 @@ namespace LanHandoff
                 if (!localOnly)
                 {
                     TestTrust();
+                    TestInterruptedTransfer(Environment.GetEnvironmentVariable("LANHANDOFF_LARGE_TEST")=="1");
                     TestGroup();
                     TestExchange();
                     TestSilentPeer();
@@ -517,7 +519,7 @@ namespace LanHandoff
                 using(var ms=new MemoryStream())
                 {
                     var w=new BinaryWriter(ms);
-                    w.Write(-1);w.Write(0);w.Write(0);w.Write(1);
+                    w.Write(false);w.Write(-1);w.Write(0);w.Write(0);w.Write(1);
                     var name=System.Text.Encoding.UTF8.GetBytes(bad);
                     w.Write(name.Length);w.Write(name);w.Write(0L);ms.Position=0;
                     bool blocked=false;

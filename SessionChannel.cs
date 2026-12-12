@@ -20,11 +20,12 @@ namespace LanHandoff
         public readonly Transfers Transfers;
 
         private readonly DeviceOptions _access;
-        public SessionChannel(TcpClient client,DeviceOptions options=null)
+        public SessionChannel(TcpClient client,DeviceOptions options=null,bool trusted=false)
         {
             _access=options??new DeviceOptions();
             Transfers = new Transfers(Send);
             Transfers.Access=_access;
+            if(trusted) Transfers.Files.Checkpoints=_access.Resume;
             Transfers.Files.Allowed=()=>_access.Files;
             _client = client;
             _client.ReceiveTimeout = _client.SendTimeout = TimeoutMs;
@@ -110,6 +111,7 @@ namespace LanHandoff
                 case WireMessage.FileDone:
                     writer.Write(packet.Job.Id.ToByteArray());
                     if(packet.Type==WireMessage.Bundle) packet.Job.Write(writer);
+                    if(packet.Type==WireMessage.PullFile) writer.Write(packet.Stamp);
                     if(packet.Type==WireMessage.FileBytes) { writer.Write(packet.Bytes.Length); writer.Write(packet.Bytes); }
                     break;
                 case WireMessage.Pong:
