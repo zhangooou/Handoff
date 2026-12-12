@@ -79,8 +79,18 @@ namespace LanHandoff
             writer.Write((byte)packet.Type);
             switch (packet.Type)
             {
-                case WireMessage.MouseMove:
                 case WireMessage.SetReturnEdge:
+                    writer.Write(packet.A);
+                    writer.Write(packet.B);
+                    writer.Write(packet.Display);
+                    writer.Write(packet.First);
+                    writer.Write(packet.Last);
+                    break;
+                case WireMessage.Identify:
+                    writer.Write(packet.A);
+                    writer.Write(packet.B);
+                    break;
+                case WireMessage.MouseMove:
                     writer.Write(packet.A);
                     writer.Write(packet.B);
                     break;

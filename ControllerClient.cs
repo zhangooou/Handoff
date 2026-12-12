@@ -40,6 +40,7 @@ namespace LanHandoff
 
         public ClipboardSession Clipboard { get { return IsConnected ? _channel.Clipboard : null; } }
 
+        public System.Drawing.Size[] Displays { get; private set; }
         public Device Paired { get; private set; }
 
         public Task ConnectAsync(string host, int port, string pairingCode, Func<string, bool> verify,
@@ -93,6 +94,7 @@ namespace LanHandoff
                         if (!remember || saved != null || secret.Length != 32) throw new InvalidDataException();
                         Paired = new Device { Host = host, Port = port, Pin = fingerprint, Secret = secret };
                     }
+                    Displays = Placement.ReadDisplays(reader);
                     _channel = new SessionChannel(_client);
                     Task.Factory.StartNew(delegate { Receive(ssl, reader, writer); }, CancellationToken.None,
                         TaskCreationOptions.LongRunning, TaskScheduler.Default);

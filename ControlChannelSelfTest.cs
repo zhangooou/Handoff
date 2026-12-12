@@ -22,6 +22,7 @@ namespace LanHandoff
             {
                 TestPackets();
                 TestGeometry();
+                TestDisplayLayout();
                 var desktop = new Rectangle(-1920, -100, 1920, 1080);
                 Check(DesktopDrop.Zone(desktop, 0).Right == desktop.Right &&
                       DesktopDrop.Zone(desktop, 1).Left == desktop.Left &&
@@ -91,6 +92,12 @@ namespace LanHandoff
                 Check(SpinWait.SpinUntil(() => Array.TrueForAll(deliveries, n => n == 1), 3000), "isolated channels");
                 servers[0].Stop();
                 Check(SpinWait.SpinUntil(() => !clients[0].IsConnected, 3000), "remove one screen");
+                var left = group[1];
+                var upper = group[2];
+                int number = left.Number;
+                group.Move(left, PeerPlacement.Above);
+                Check(group[1] == upper && group[2] == left && left.Number == number, "swap screens");
+                group.Move(left, PeerPlacement.Left);
                 group.Remove(clients[0]);
                 Check(group.Count == 3 && group.Crossing(bounds, points[0], 500, 400) == null, "free edge");
                 group[2].Client.SendClipboardText("2");
@@ -133,6 +140,32 @@ namespace LanHandoff
             queue.Close();
             queue.Add(new InputPacket { Type = WireMessage.Key });
             Check(queue.Take(0) == null, "closed queue");
+        }
+
+        private static void TestDisplayLayout()
+        {
+            var p = new Placement { Scale = 50, Offset = 250 };
+            Size full = new Size(1920, 1080);
+            Check(p.Place(full, full, PeerPlacement.Right) == new Rectangle(1920,540,960,540), "align bottom");
+            Joint seam = p.Seam(full, full, PeerPlacement.Right);
+            Check(!seam.Contains(16384) && seam.Contains(49151), "only shared segment is active");
+            Check(Math.Abs(seam.Across(49151)-32768)<3, "local offset applied at entry");
+            for (int side = 0; side < 4; side++)
+                foreach (int scale in new int[] { 25, 75, 100, 200 })
+                    foreach (int offset in new int[] { -900, -100, 0, 250, 900 })
+                    {
+                        p.Scale = scale; p.Offset = offset;
+                        var joint = p.Seam(full, new Size(1080,1920), (PeerPlacement)side);
+                        Check(joint.First < joint.Last, "overlap must exist");
+                        for (int pos = 0; pos <= 65535; pos += 211)
+                        {
+                            if (!joint.Contains(pos)) continue;
+                            int remote = joint.Across(pos);
+                            Check(remote >= joint.First && remote <= joint.Last, "valid return segment");
+                            Check(Math.Abs(joint.Back(remote)-pos)<=3, "offset roundtrip");
+                        }
+                    }
+            Check(Placement.Index(7,1)==0, "unplugged monitor fallback");
         }
 
         private static void TestGeometry()
@@ -250,10 +283,13 @@ namespace LanHandoff
                     int port = receiver.Start(0, true, store);
                     client.ConnectAsync("127.0.0.1", port, receiver.PairingCode, fp => fp == receiver.Fingerprint, true).GetAwaiter().GetResult();
                     Check(client.Paired != null && receiver.TrustedOnly && store.HasController, "saved pair");
+                    client.Paired.Layout = new Placement { Source = 1, Destination = 2, Offset = -145, Scale = 125 };
                     store.Remember(client.Paired);
                 }
                 store = new DeviceStore(root);
                 Device device = store.Devices[0];
+                Check(device.Layout.Source == 1 && device.Layout.Destination == 2 &&
+                    device.Layout.Offset == -145 && device.Layout.Scale == 125, "profile layout persisted");
                 byte[] nonce = DeviceStore.RandomBytes();
                 Check(!store.Verify(DeviceStore.RandomBytes(), DeviceStore.Proof(device.Secret, nonce)), "reject replay");
                 using (var receiver = new TargetServer(delegate { }, delegate { }))
@@ -263,6 +299,11 @@ namespace LanHandoff
                     Check(receiver.TrustedOnly && receiver.PairingCode == null, "no PIN fallback");
                     client.ConnectAsync("127.0.0.1", port, null, fp => false, true, device).GetAwaiter().GetResult();
                     Check(client.IsConnected && receiver.IsClientConnected, "trusted reconnect after restart");
+                    Check(client.Displays[0] == Placement.Monitors()[0].Size, "monitor metadata");
+                    int badge = -1;
+                    receiver.Identify = (index, id) => Interlocked.Exchange(ref badge, index == 0 ? id : -1);
+                    client.Enqueue(new InputPacket { Type = WireMessage.Identify, A = 0, B = 3 });
+                    Check(SpinWait.SpinUntil(() => badge == 3, 2000), "identify display over TLS");
                 }
                 store.Forget();
                 Check(!new DeviceStore(root).HasController && !store.Verify(nonce, DeviceStore.Proof(device.Secret, nonce)), "revoke trust");

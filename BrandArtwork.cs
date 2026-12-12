@@ -17,13 +17,13 @@ namespace LanHandoff
                 g.ScaleTransform(bounds.Width / 40f, bounds.Height / 40f);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
-                Color start = darkSurface ? Color.FromArgb(150, 172, 255) : Color.FromArgb(61, 90, 244);
-                Color end = darkSurface ? Color.FromArgb(203, 219, 255) : Color.FromArgb(88, 56, 221);
+                Color start = darkSurface ? Color.FromArgb(150, 172, 255) : Color.FromArgb(133, 255, 213);
+                Color end = darkSurface ? Color.FromArgb(203, 219, 255) : Color.FromArgb(36, 202, 187);
                 using (GraphicsPath tile = Rounded(new RectangleF(0, 0, 40, 40), 11))
                 using (Brush fill = new LinearGradientBrush(new Rectangle(0, 0, 40, 40), start, end, 45f))
                     g.FillPath(fill, tile);
 
-                Color ink = darkSurface ? Color.FromArgb(21, 30, 77) : Color.White;
+                Color ink = darkSurface ? Color.FromArgb(21, 30, 77) : Color.FromArgb(10, 40, 45);
                 using (Pen pen = new Pen(ink, 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 {
                     using (GraphicsPath upper = Rounded(new RectangleF(9, 10, 16, 12), 2.5f))

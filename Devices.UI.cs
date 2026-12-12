@@ -12,37 +12,14 @@ namespace LanHandoff
         private DeviceStore _store;
         private LocalDiscovery _beacon;
         private CheckBox _remember;
-        private Button _find, _options;
+        private AppButton _find, _options;
         private bool _retry;
         private DateTime _next;
         private Device _activeDevice;
 
         private static Button ToolButton(string caption, int width)
         {
-            Button b = new Button { Text = caption, Width = width, Height = 32,
-                Margin = new Padding(0, 4, 8, 0), FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold), BackColor = Color.White,
-                Cursor = Cursors.Hand, ForeColor = Accent, UseVisualStyleBackColor = false };
-            b.FlatAppearance.BorderColor = Line;
-            b.FlatAppearance.MouseOverBackColor = AccentTint;
-            return b;
-        }
-
-        private FlowLayoutPanel DeviceBar()
-        {
-            FlowLayoutPanel bar = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            _find = ToolButton("Найти ПК", 100);
-            _find.Click += delegate { if (_screens.Count > 0) ScreenMenu(); else ShowDevices(); };
-            _options = ToolButton("Настройки", 112);
-            _options.Click += delegate { SettingsDialog(); };
-            _remember = new CheckBox { Text = "Запомнить пару", AutoSize = true,
-                Margin = new Padding(3, 11, 10, 0), Font = new Font("Segoe UI",9f), ForeColor = Ink };
-            _toolTips.SetToolTip(_remember, "Включите на обоих ПК до подключения. Повторный вход только для сохранённой пары.");
-            _share = ToolButton("Передать", 95);
-            _share.Click += delegate { ShareMenu(); };
-            _toolTips.SetToolTip(_share, "Файл или изображение до 32 МБ. Можно перетащить файл в окно.");
-            bar.Controls.AddRange(new Control[] { _find, _options, _share, _remember });
-            return bar;
+            return new AppButton(caption) { Width = width, Height = 36 };
         }
 
         private void LoadProfile()
@@ -84,7 +61,12 @@ namespace LanHandoff
             _portBox.Value = device.Port;
             _codeBox.Clear();
             _remember.Checked = device.Secret != null;
-            if (device.Secret != null) _placementButtons[(int)device.Side].Checked = true;
+            if (device.Secret != null)
+            {
+                _draft = device.Layout.Copy();
+                _draftSide = device.Side;
+                _map.Invalidate();
+            }
             SetStatus(device.Secret == null ? "Введите код со второго ПК." : "Пара сохранена. Код не нужен.", false);
         }
 
@@ -166,7 +148,7 @@ namespace LanHandoff
 
         private static CheckBox Option(string text, bool value)
         {
-            return new CheckBox { Text = text, Checked = value, AutoSize = true, Margin = new Padding(0, 5, 0, 9) };
+            return new Switch(text) { Checked = value, Width=TextRenderer.MeasureText(text,Face(10)).Width + 85, Height=32, Margin = new Padding(0, 4, 0, 7) };
         }
 
         private void SettingsDialog()
@@ -174,7 +156,7 @@ namespace LanHandoff
             if (_store == null) return;
             using (Form box = new Form { Text = "Настройки LanHandoff", StartPosition = FormStartPosition.CenterParent,
                 Font = new Font("Segoe UI", 10), FormBorderStyle = FormBorderStyle.FixedDialog,
-                BackColor = Color.White, ForeColor = Ink, MinimizeBox = false, MaximizeBox = false,
+                BackColor = PanelInk, ForeColor = Ink, MinimizeBox = false, MaximizeBox = false,
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ShowInTaskbar = false })
             {
                 var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown,
@@ -185,6 +167,7 @@ namespace LanHandoff
                 var forget = Option("Забыть все пары и отключить восстановление", false);
                 forget.Enabled = _controller == null && _server == null && !_connecting;
                 var ok = ToolButton("Сохранить", 125);
+                ((AppButton)ok).Primary=true;
                 ok.DialogResult = DialogResult.OK;
                 var cancel = ToolButton("Отмена", 100);
                 cancel.DialogResult = DialogResult.Cancel;

@@ -61,108 +61,366 @@ namespace LanHandoff
             if (_hooks != null) _hooks.Paused = held;
         }
 
+        private Placement _draft=new Placement();
+        private PeerPlacement _draftSide=PeerPlacement.Right;
+        private Rectangle[] _monitors=Placement.Monitors();
+        private LinkedScreen Current { get { return _screens.Find(_controller); } }
+        private Placement Plan { get { return Current==null?_draft:Current.Device.Layout; } }
+        private PeerPlacement SelectedPlacement() { return Current==null?_draftSide:Current.Side; }
+        private Size[] Destinations(LinkedScreen peer)
+        {
+            if (peer!=null && peer.Client.Displays!=null) return peer.Client.Displays;
+            Size local=LocalSize(_draft);
+            return new[] { new Size(local.Width*3/4,local.Height*3/4) };
+        }
+        private Size LocalSize(Placement p) { return _monitors[Placement.Index(p.Source,_monitors.Length)].Size; }
+        private Size RemoteSize(Placement p,LinkedScreen peer)
+        {
+            Size[] sizes=Destinations(peer);
+            return sizes[Placement.Index(p.Destination,sizes.Length)];
+        }
+        private static string Dimensions(Size s) { return s.Width+" × "+s.Height; }
+        private void RefreshInspector()
+        {
+            var p=Plan;
+            var peer=Current;
+            int local=Placement.Index(p.Source,_monitors.Length);
+            int remote=Placement.Index(p.Destination,Destinations(peer).Length);
+            bool edit=!_targetMode.Checked && !_connecting && (_hooks==null || !_hooks.RemoteActive);
+            _inspectTitle.Text=_targetMode.Checked?"Этот компьютер":"Экран "+(peer==null?2:peer.Number);
+            _source.Text="№ "+(local+1)+"    ·    "+Dimensions(LocalSize(p));
+            _destinationDisplay.Text=peer==null?"После подключения":"№ "+(remote+1)+"    ·    "+Dimensions(RemoteSize(p,peer));
+            _side.Text=Directions[(int)SelectedPlacement()];
+            _scale.Text=p.Scale+" %";
+            var joint=p.Seam(LocalSize(p),RemoteSize(p,peer),SelectedPlacement());
+            int shift=(int)Math.Round(joint.Offset*joint.Local/1000);
+            _shift.Text=shift==0?"По центру":((int)SelectedPlacement()<2?(shift<0?"Вверх":"Вниз"):(shift<0?"Влево":"Вправо"))+"   "+Math.Abs(shift)+" пикс.";
+            _side.Enabled=_scale.Enabled=_shift.Enabled=_reset.Enabled=edit;
+            _source.Enabled=!_connecting;
+            _destinationDisplay.Enabled=edit && peer!=null;
+            _mapHint.Text=_mapHint.Width<Px(175)?"":peer==null?"Предпросмотр":"Буфер · экран "+peer.Number;
+        }
+
+        private void CommitPosition(PeerPlacement side,int offset)
+        {
+            if (_hooks!=null && _hooks.RemoteActive) return;
+            var peer=Current;
+            var p=Plan;
+            if (peer!=null) _screens.Move(peer,side);
+            _draftSide=side;
+            p.Offset=offset;
+            p.Offset=p.Seam(LocalSize(p),RemoteSize(p,peer),side).Offset;
+            _draft=p.Copy();
+            if (peer!=null && _store!=null && _store.Devices.Contains(peer.Device))
+                try { _store.Save(); } catch(Exception ex) { SetStatus("Не удалось сохранить схему. "+ex.Message,true); }
+            RefreshInspector();
+            _map.Invalidate();
+        }
+
+        private void ResetPlacement()
+        {
+            _map.Zoom(0);
+            Placement p=Plan;
+            p.Source=p.Destination=0;
+            p.Scale=100;
+            CommitPosition(SelectedPlacement(),0);
+        }
+
+        private void Choose(AppButton button,string[] labels,int current,Action<int> apply)
+        {
+            var menu=new ContextMenuStrip { Font=Face(10), BackColor=PanelInk, ForeColor=Ink };
+            for(int i=0;i<labels.Length;i++)
+            {
+                int index=i;
+                var row=new ToolStripMenuItem(labels[i]){ Checked=i==current, Height=32 };
+                row.Click+=delegate { apply(index); };
+                menu.Items.Add(row);
+            }
+            menu.Closed+=delegate { menu.Dispose(); };
+            menu.Show(button,0,button.Height);
+        }
+
+        private void SourceMenu()
+        {
+            _monitors=Placement.Monitors();
+            int i=0;
+            Choose(_source,Array.ConvertAll(_monitors,r=>"№ "+(++i)+"    "+Dimensions(r.Size)),Plan.Source,
+                n=>{ Plan.Source=n; CommitPosition(SelectedPlacement(),Plan.Offset); });
+        }
+        private void RemoteMenu()
+        {
+            int i=0;
+            Choose(_destinationDisplay,Array.ConvertAll(Destinations(Current),s=>"№ "+(++i)+"    "+Dimensions(s)),Plan.Destination,
+                n=>{ Plan.Destination=n; CommitPosition(SelectedPlacement(),Plan.Offset); });
+        }
+        private void SideMenu()
+        {
+            Choose(_side,Directions,(int)SelectedPlacement(),n=>CommitPosition((PeerPlacement)n,0));
+        }
+        private void ScaleMenu()
+        {
+            int[] steps={25,50,65,75,90,100,110,125,150,175,200};
+            Choose(_scale,Array.ConvertAll(steps,n=>n+" %"),Array.IndexOf(steps,Plan.Scale),
+                n=>{ Plan.Scale=steps[n]; CommitPosition(SelectedPlacement(),Plan.Offset); });
+        }
+        private void ShiftMenu()
+        {
+            PeerPlacement side=SelectedPlacement();
+            Joint j=Plan.Seam(LocalSize(Plan),RemoteSize(Plan,Current),side);
+            int end=(int)Math.Round((j.Local-j.Remote)*500/j.Local);
+            Choose(_shift,new[]{(int)side<2?"По верхнему краю":"По левому краю","По центру",
+                (int)side<2?"По нижнему краю":"По правому краю","Сдвинуть на −5 %","Сдвинуть на +5 %"},-1,
+                i=>CommitPosition(side,new[]{-end,0,end,j.Offset-50,j.Offset+50}[i]));
+        }
+
+        private DateTime _lastIdentify;
+        private void IdentifyMonitor(int index,int number)
+        {
+            if ((DateTime.UtcNow-_lastIdentify).TotalSeconds<1.5) return;
+            _lastIdentify=DateTime.UtcNow;
+            Rectangle[] screens=Placement.Monitors();
+            for (int i=0;i<screens.Length;i++)
+                ShowNumber(screens[i], i, number, i==Placement.Index(index,screens.Length));
+        }
+
+        private static void ShowNumber(Rectangle screen,int index,int number,bool selected)
+        {
+            var badge=new Badge { Bounds=new Rectangle(screen.Left+42,screen.Top+42,214,126) };
+            if (!selected) badge.BackColor=Muted;
+            badge.Controls.Add(new Label { Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,
+                Text=selected?number.ToString():"№ "+(index+1),ForeColor=DarkText,Font=Face(50,true) });
+            badge.Controls.Add(new Label { Dock=DockStyle.Bottom,Height=33,TextAlign=ContentAlignment.MiddleCenter,
+                Text="LanHandoff   ·   Монитор "+(index+1),ForeColor=DarkText,Font=Face(10,true) });
+            var timer=new Timer { Interval=2400 };
+            timer.Tick+=delegate { timer.Dispose(); badge.Dispose(); };
+            badge.Show();
+            timer.Start();
+        }
+
+        private sealed class Badge : Form
+        {
+            public Badge()
+            {
+                FormBorderStyle=FormBorderStyle.None; TopMost=true; ShowInTaskbar=false;
+                StartPosition=FormStartPosition.Manual; BackColor=Accent;
+            }
+            protected override bool ShowWithoutActivation { get { return true; } }
+        }
+
+        private void IdentifyDisplays()
+        {
+            IdentifyMonitor(Plan.Source,1);
+            if (_targetMode.Checked) return;
+            for(int i=0;i<4;i++)
+            {
+                LinkedScreen s=_screens[i];
+                if (s!=null) s.Client.Enqueue(new InputPacket { Type=WireMessage.Identify,
+                    A=s.Device.Layout.Destination, B=s.Number });
+            }
+        }
+
         private sealed class MonitorLayout : Control
         {
-            public ScreenGroup Group;
-            public Action<LinkedScreen> SelectPeer;
-            private readonly Rectangle[] _frames = new Rectangle[4];
-            public PeerPlacement Side;
-            public Action<PeerPlacement> Choose;
-            private bool _drag;
-            private Point _pointer;
-            public MonitorLayout()
-            {
-                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-                BackColor = InputFill;
-                Cursor = Cursors.Hand;
-                Dock = DockStyle.Fill;
-                Margin = new Padding(0, 5, 0, 5);
-                AccessibleName = "Расположение второго монитора";
-                TabStop = false;
-            }
+            private readonly MainForm _owner;
+            private readonly RectangleF[] _frames=new RectangleF[5];
+            private Point _start;
+            private bool _drag, _moved, _inverse;
+            private float _factor;
+            private int _zoomPercent=100;
+            private PeerPlacement _pending;
+            private int _offset;
+            private RectangleF _ghost;
 
-            internal static PeerPlacement Direction(float x, float y)
+            public MonitorLayout(MainForm owner)
             {
-                if (Math.Abs(x) > Math.Abs(y)) return x > 0 ? PeerPlacement.Right : PeerPlacement.Left;
-                return y > 0 ? PeerPlacement.Below : PeerPlacement.Above;
+                _owner=owner;
+                DoubleBuffered=true;
+                SetStyle(ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);
+                BackColor=PanelInk;
+                TabStop=true;
+                AccessibleName="Схема экранов. Стрелки для сдвига, Ctrl и стрелки для смены стороны.";
             }
-
-            private PeerPlacement At(Point p)
+            public void Zoom(int step)
             {
-                return Direction(p.X - Width / 2f, (p.Y - Height / 2f) * 2.6f);
+                _zoomPercent=step==0?100:Math.Max(50,Math.Min(175,_zoomPercent+step*10));
+                _owner._zoom.Text=_zoomPercent+"%";
+                Invalidate();
             }
-
+            protected override void OnMouseWheel(MouseEventArgs e) { Zoom(Math.Sign(e.Delta)); }
+            protected override bool IsInputKey(Keys key)
+            {
+                Keys code=key&Keys.KeyCode;
+                return code>=Keys.Left && code<=Keys.Down || base.IsInputKey(key);
+            }
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode==Keys.Escape) { Capture=false; return; }
+                if (e.KeyCode<Keys.Left || e.KeyCode>Keys.Down) return;
+                var side=_owner.SelectedPlacement();
+                bool along=(int)side<2;
+                bool vertical=e.KeyCode==Keys.Up || e.KeyCode==Keys.Down;
+                if (e.Control)
+                {
+                    side=e.KeyCode==Keys.Up?PeerPlacement.Above:e.KeyCode==Keys.Down?PeerPlacement.Below:
+                        e.KeyCode==Keys.Left?PeerPlacement.Left:PeerPlacement.Right;
+                    _owner.CommitPosition(side,0);
+                }
+                else if (along==vertical)
+                {
+                    int sign=e.KeyCode==Keys.Left||e.KeyCode==Keys.Up?-1:1;
+                    _owner.CommitPosition(side,_owner.Plan.Offset+sign*(e.Shift?50:5));
+                }
+                e.Handled=true;
+            }
             protected override void OnMouseDown(MouseEventArgs e)
             {
-                if (e.Button != MouseButtons.Left || !Enabled) return;
-                if (Group.Count > 0)
+                if (e.Button!=MouseButtons.Left) return;
+                Focus();
+                for(int n=4;n>=0;n--)
                 {
-                    for (int i = 0; i < 4; i++)
-                        if (Group[i] != null && _frames[i].Contains(e.Location)) SelectPeer(Group[i]);
-                    return;
+                    if (!_frames[n].Contains(e.Location)) continue;
+                    if (n>0 && _owner._screens[n-1]!=null) _owner.SelectScreen(_owner._screens[n-1]);
+                    _inverse=n==0; _start=e.Location; _moved=false; _drag=true; Capture=true;
+                    _pending=_owner.SelectedPlacement(); _offset=_owner.Plan.Offset;
+                    break;
                 }
-                _drag = Capture = true;
-                _pointer = e.Location;
-                Invalidate();
             }
 
             protected override void OnMouseMove(MouseEventArgs e)
             {
-                if (!_drag) return;
-                _pointer = e.Location;
-                Invalidate();
-            }
-
-            protected override void OnMouseUp(MouseEventArgs e)
-            {
-                if (!_drag) return;
-                _drag = Capture = false;
-                if (Math.Abs(e.X - Width / 2) > 18 || Math.Abs(e.Y - Height / 2) > 10) Choose(At(e.Location));
+                if (!_drag)
+                {
+                    Cursor=Array.Exists(_frames,r=>r.Contains(e.Location))?Cursors.SizeAll:Cursors.Default;
+                    return;
+                }
+                if (_factor<=0) return;
+                float dx=(e.X-_start.X)*(_inverse?-1:1), dy=(e.Y-_start.Y)*(_inverse?-1:1);
+                if (!_moved && Math.Abs(dx)+Math.Abs(dy)<4) return;
+                _moved=true;
+                var home=_frames[0];
+                var current=_frames[1+(int)_owner.SelectedPlacement()];
+                float cx=current.Left+current.Width/2+dx-home.Left-home.Width/2;
+                float cy=current.Top+current.Height/2+dy-home.Top-home.Height/2;
+                bool vertical=Math.Abs(cx)/(home.Width+current.Width)>=Math.Abs(cy)/(home.Height+current.Height);
+                _pending=vertical?(cx>0?PeerPlacement.Right:PeerPlacement.Left):(cy>0?PeerPlacement.Below:PeerPlacement.Above);
+                float shift=vertical?cy:cx;
+                float span=vertical?home.Height:home.Width;
+                float other=vertical?current.Height:current.Width;
+                foreach (float stop in new[]{0f,(span-other)/2,(other-span)/2})
+                    if (Math.Abs(shift-stop)<5) {shift=stop; break;}
+                _offset=(int)Math.Round(1000*shift/span);
+                Placement draft=_owner.Plan.Copy();
+                draft.Offset=_offset;
+                var snap=draft.Place(_owner.LocalSize(draft),_owner.RemoteSize(draft,_owner.Current),_pending);
+                _ghost=Project(snap,home.Location,_factor);
                 Invalidate();
             }
 
             protected override void OnMouseCaptureChanged(EventArgs e)
             {
-                if (!Capture) { _drag = false; Invalidate(); }
+                if (!Capture) { _drag=_moved=false; Invalidate(); }
                 base.OnMouseCaptureChanged(e);
+            }
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                if (!_drag) return;
+                bool commit=_moved;
+                Capture=false;
+                if (commit) _owner.CommitPosition(_pending,_offset);
+                Invalidate();
+            }
+
+            private static RectangleF Project(Rectangle r,PointF origin,float scale)
+            {
+                return new RectangleF(origin.X+r.Left*scale,origin.Y+r.Top*scale,r.Width*scale,r.Height*scale);
+            }
+
+            private void Fit()
+            {
+                Rectangle[] boxes=new Rectangle[5];
+                Size home=_owner.LocalSize(_owner.Plan);
+                var union=boxes[0]=new Rectangle(Point.Empty,home);
+                for(int i=0;i<4;i++)
+                {
+                    var linked=_owner._screens[i];
+                    if (linked==null && (_owner._screens.Count>0 || i!=(int)_owner.SelectedPlacement())) continue;
+                    var p=linked==null?_owner.Plan:linked.Device.Layout;
+                    boxes[i+1]=p.Place(home,_owner.RemoteSize(p,linked),(PeerPlacement)i);
+                    union=Rectangle.Union(union,boxes[i+1]);
+                }
+                _factor=Math.Min(Width*.79f/union.Width,Height*.66f/union.Height)*_zoomPercent/100f;
+                var origin=new PointF(Width*.5f-(union.Left+union.Width/2f)*_factor,
+                    Height*.50f-(union.Top+union.Height/2f)*_factor);
+                for (int i=0;i<5;i++) _frames[i]=Project(boxes[i],origin,_factor);
             }
 
             protected override void OnPaint(PaintEventArgs e)
             {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                float k = Height / 120f;
-                if (k <= 0) return;
-                int x = Width / 2, y = Height / 2;
-                int dx = (int)(111 * k), dy = (int)(39 * k);
-                int w = (int)(90 * k), h = (int)(31 * k);
-                using (var dots = new SolidBrush(Color.FromArgb(211,219,238)))
-                    for (int i = 8; i < Width; i += 14)
-                        for (int j = 8; j < Height; j += 14) g.FillEllipse(dots, i, j, 1.6f, 1.6f);
-                PeerPlacement current = _drag ? At(_pointer) : Side;
-                using (Font font = new Font("Segoe UI", Math.Max(8f, 11.5f * k), FontStyle.Bold, GraphicsUnit.Pixel))
+                if (Width<10 || Height<10) return;
+                Graphics g=e.Graphics;
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.Clear(PanelInk);
+                using (var grid=new SolidBrush(Hex(0x2B3544)))
+                    for(int x=12;x<Width;x+=18)
+                        for(int y=12;y<Height-5;y+=18) g.FillEllipse(grid,x,y,1.6f,1.6f);
+                using (Pen line=new Pen(Line)) g.DrawLine(line,0,Height-1,Width,Height-1);
+                if (!_drag) Fit();
+                int selected=1+(int)_owner.SelectedPlacement();
+                for(int n=0;n<5;n++)
                 {
-                    for (int i = -1; i < 4; i++)
+                    if (_frames[n].Width<=0 || n==selected) continue;
+                    DrawDisplay(g,_frames[n],n,false);
+                }
+                if (_moved && _drag)
+                {
+                    using(var p=new Pen(Accent,1.5f){DashStyle=DashStyle.Dash})
+                        g.DrawRectangle(p,Rectangle.Round(_frames[selected]));
+                    DrawDisplay(g,_ghost,selected,true);
+                }
+                else DrawDisplay(g,_frames[selected],selected,true);
+                if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-5,-5));
+            }
+
+            private void DrawDisplay(Graphics g, RectangleF frame, int index, bool selected)
+            {
+                var linked=index==0?null:_owner._screens[index-1];
+                int number=index==0?1:linked==null?2:linked.Number;
+                float gap=Math.Min(4,Math.Min(frame.Width,frame.Height)*.03f);
+                frame.Inflate(-gap,-gap);
+                if (frame.Width<3 || frame.Height<3) return;
+                float radius=Math.Min(11,frame.Height/6);
+                if (selected)
+                {
+                    for(int i=4;i>0;i--)
                     {
-                        bool local = i == -1, selected = (int)current == i;
-                        LinkedScreen linked = local ? null : Group[i];
-                        bool occupied = linked != null;
-                        int cx = x + (i == 0 ? dx : i == 1 ? -dx : 0);
-                        int cy = y + (i == 2 ? -dy : i == 3 ? dy : 0);
-                        Rectangle frame = new Rectangle(cx - w / 2, cy - h / 2, w, h);
-                        if (!local) _frames[i] = frame;
-                        using (Brush fill = new SolidBrush(local ? Ink : selected ? Accent : occupied ? LiveInk : Color.White))
-                        using (Pen outline = new Pen(local ? Ink : selected ? Accent : Color.FromArgb(193,203,229), 1.5f))
-                        {
-                            if (!selected && !local && !occupied) outline.DashStyle = DashStyle.Dash;
-                            g.FillRectangle(fill, frame);
-                            g.DrawRectangle(outline, frame);
-                            if (local || selected || occupied) g.FillRectangle(fill, cx - w/7, frame.Bottom, w*2/7, Math.Max(2, (int)(3*k)));
-                        }
-                        string caption = local ? "Этот ПК" : occupied ? linked.Device.Host : selected ? "Второй ПК" : new[] { "→", "←", "↑", "↓" }[i];
-                        TextRenderer.DrawText(g, caption, font, frame, local || selected || occupied ? Color.White : Muted,
-                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                        var glow=frame;
+                        glow.Inflate(i*2,i*2);
+                        Tile(g,glow,radius+i,Color.FromArgb(6,Accent),Color.Transparent);
                     }
+                }
+                using(var path=BrandArtwork.Rounded(frame,radius))
+                using(var fill=new LinearGradientBrush(frame,selected?Hex(0x86FFDD):Hex(0x414E65),
+                    selected?Hex(0x31D4BC):Hex(0x283446),55f))
+                using(var stroke=new Pen(selected?Hex(0xC0FFF0):Hex(0x687992),1.2f))
+                {
+                    g.FillPath(fill,path);
+                    g.DrawPath(stroke,path);
+                }
+                Color fg=selected?DarkText:Ink;
+                float fontSize=Math.Min(53,Math.Min(frame.Width*.34f,frame.Height*.38f));
+                bool label=frame.Width>100 && frame.Height>84;
+                if (fontSize<8) return;
+                var rect=Rectangle.Round(frame);
+                if (label) rect.Y-=11;
+                using (var font=new Font("Segoe UI Semibold",fontSize,GraphicsUnit.Pixel))
+                    TextRenderer.DrawText(g,number.ToString(),font,rect,fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+                if (label)
+                {
+                    string caption=index==0?"Этот ПК":linked==null?"Второй ПК":linked.Device.Host;
+                    rect.Y=rect.Y+rect.Height/2+(int)(fontSize*.49f);
+                    rect.Height=22;
+                    using(var f=new Font("Segoe UI Semibold",13,GraphicsUnit.Pixel))
+                        TextRenderer.DrawText(g,caption,f,rect,fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
                 }
             }
         }

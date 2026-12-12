@@ -38,7 +38,9 @@ namespace LanHandoff
             }
         }
         private volatile bool _running;
-        private int _returnEdge;
+        private int _returnEdge, _first, _last;
+        private Rectangle _entryBounds;
+        public Action<int, int> Identify;
         private bool _remote;
 
         public TargetServer(Action<string, bool> status, Action<string> clipboardReceived)
@@ -156,6 +158,7 @@ namespace LanHandoff
                         {
                             writer.Write(issued != null);
                             if (issued != null) writer.Write(issued);
+                            Placement.SendDisplays(writer);
                         }
                         writer.Flush();
                         if (session == null)
@@ -197,11 +200,21 @@ namespace LanHandoff
         {
             switch (type)
             {
+                case WireMessage.Identify:
+                    int display = reader.ReadInt32(), number = reader.ReadInt32();
+                    if (Identify != null && number >= 2 && number <= 5) Identify(display, number);
+                    break;
                 case WireMessage.SetReturnEdge:
                     int edge = reader.ReadInt32();
                     int position = reader.ReadInt32();
-                    Point entry = ScreenEdge.DesktopEntry(Screen.PrimaryScreen.Bounds, edge, position,
-                        Array.ConvertAll(Screen.AllScreens, screen => screen.Bounds));
+                    int target = reader.ReadInt32();
+                    _first = reader.ReadInt32();
+                    _last = reader.ReadInt32();
+                    if (_first < 0 || _last > 65535 || _last < _first)
+                        throw new InvalidDataException("Неверная область перехода.");
+                    Rectangle[] monitors = Placement.Monitors();
+                    _entryBounds = monitors[Placement.Index(target, monitors.Length)];
+                    Point entry = ScreenEdge.Entry(_entryBounds, edge, position);
                     _returnEdge = edge;
                     _remote = true;
                     NativeMethods.SetCursorPos(entry.X, entry.Y);
@@ -250,16 +263,16 @@ namespace LanHandoff
             Point cursor = new Point(point.X, point.Y);
             Rectangle area = Screen.FromPoint(cursor).Bounds;
             int x = point.X + dx, y = point.Y + dy;
-            if (area.Contains(cursor) && (
+            int position = ScreenEdge.Position(area, _returnEdge, new Point(x, y));
+            if (area == _entryBounds && position >= _first && position <= _last && area.Contains(cursor) && (
                 (_returnEdge == 0 && dx < 0 && x <= area.Left) ||
                 (_returnEdge == 1 && dx > 0 && x >= area.Right - 1) ||
                 (_returnEdge == 2 && dy < 0 && y <= area.Top) ||
-                (_returnEdge == 3 && dy > 0 && y >= area.Bottom - 1)) &&
-                ScreenEdge.IsExterior(area, _returnEdge, cursor, Array.ConvertAll(Screen.AllScreens, screen => screen.Bounds)))
+                (_returnEdge == 3 && dy > 0 && y >= area.Bottom - 1)))
             {
                 ReleaseAllKeys();
                 _channel.Send(new InputPacket { Type = WireMessage.ReturnControl,
-                    A = ScreenEdge.Position(area, _returnEdge, new Point(x, y)) });
+                    A = position });
                 return;
             }
             Rectangle desktop = SystemInformation.VirtualScreen;

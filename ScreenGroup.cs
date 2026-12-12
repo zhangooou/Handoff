@@ -8,7 +8,8 @@ namespace LanHandoff
     {
         public readonly ControllerClient Client;
         public readonly Device Device;
-        public readonly PeerPlacement Side;
+        public PeerPlacement Side;
+        public int Number;
         public LinkedScreen(ControllerClient client, Device device, PeerPlacement side)
         {
             Client = client;
@@ -40,8 +41,24 @@ namespace LanHandoff
             int index = (int)screen.Side;
             if (index < 0 || index >= 4 || _slots[index] != null || Contains(screen.Device) || Find(screen.Client) != null)
                 throw new InvalidOperationException("Этот ПК или край уже занят.");
+            screen.Number = 2;
+            while (Array.Exists(_slots, item => item != null && item.Number == screen.Number)) screen.Number++;
             _slots[index] = screen;
             Count++;
+        }
+
+        public void Move(LinkedScreen screen, PeerPlacement side)
+        {
+            if (screen.Side == side || Find(screen.Client) != screen) return;
+            LinkedScreen other = _slots[(int)side];
+            _slots[(int)screen.Side] = other;
+            if (other != null)
+            {
+                other.Device.Side = other.Side = screen.Side;
+                other.Device.Layout.Offset = 0;
+            }
+            _slots[(int)side] = screen;
+            screen.Device.Side = screen.Side = side;
         }
 
         public void Remove(ControllerClient client)
@@ -88,7 +105,9 @@ namespace LanHandoff
             _activeDevice = screen.Device;
             _ipBox.Text = screen.Device.Host;
             _portBox.Value = screen.Device.Port;
-            _placementButtons[(int)screen.Side].Checked = true;
+            _draft = screen.Device.Layout.Copy();
+            _draftSide = screen.Side;
+            _map.Invalidate();
             SetStatus("Выбран " + screen.Device.Host + ". Буфер выключен.", false);
         }
 

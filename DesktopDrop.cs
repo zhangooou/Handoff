@@ -93,7 +93,7 @@ namespace LanHandoff
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(_validDrag ? Color.FromArgb(0, 109, 92) : Color.FromArgb(53, 73, 200));
+            e.Graphics.Clear(_validDrag ? Color.FromArgb(0, 109, 92) : Color.FromArgb(19, 78, 83));
             TextRenderer.DrawText(e.Graphics, "Копировать файл\n" + _name, Font, ClientRectangle,
                 Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
@@ -143,6 +143,12 @@ namespace LanHandoff
                 if (target == null) continue;
                 Rectangle zone = DesktopDrop.Zone(bounds, i);
                 if (!zone.Contains(p)) continue;
+                if (screen != null)
+                {
+                    var plan = screen.Device.Layout;
+                    var monitors = Placement.Monitors();
+                    if (bounds != monitors[Placement.Index(plan.Source, monitors.Length)]) continue;
+                }
                 if (!ScreenEdge.IsExterior(bounds, ScreenEdge.Local((PeerPlacement)i), p,
                     Array.ConvertAll(Screen.AllScreens, s => s.Bounds))) continue;
                 _drop.Present(target, screen == null ? "Основной ПК" : screen.Device.Host, zone);

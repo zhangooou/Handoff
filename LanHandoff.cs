@@ -46,7 +46,7 @@ namespace LanHandoff
 
     internal enum WireMessage : byte
     {
-        Pair = 14, Resume = 15,
+        Pair = 20, Resume = 21, Identify = 22,
         AuthResult = 2,
         MouseMove = 3,
         MouseButton = 4,
@@ -74,6 +74,7 @@ namespace LanHandoff
         public WireMessage Type;
         public int A;
         public int B;
+        public int Display, First, Last;
         public bool Down;
         public string Text;
         public Attachment Attachment;
@@ -146,6 +147,7 @@ namespace LanHandoff
         private Point _anchor;
         private Rectangle _sourceBounds;
         private int _entryPosition;
+        private Joint _joint;
         private int _lastX;
         private int _lastY;
         private bool _cursorHidden;
@@ -186,14 +188,19 @@ namespace LanHandoff
             _lastY = p.Y;
         }
 
-        private void ActivateRemote(Point point, Rectangle bounds)
+        private void ActivateRemote(Point point, Rectangle bounds, LinkedScreen screen)
         {
             if (_remote || !_client.IsConnected) return;
             _sourceBounds = bounds;
             _anchor = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
             int edge = ScreenEdge.Local(_placement);
             _entryPosition = ScreenEdge.Position(bounds, edge, point);
-            _client.Enqueue(new InputPacket { Type = WireMessage.SetReturnEdge, A = edge ^ 1, B = _entryPosition });
+            Placement layout = screen.Device.Layout;
+            int display = Placement.Index(layout.Destination, _client.Displays.Length);
+            _joint = layout.Seam(bounds.Size, _client.Displays[display], _placement);
+            if (!_joint.Contains(_entryPosition)) return;
+            _client.Enqueue(new InputPacket { Type = WireMessage.SetReturnEdge, A = edge ^ 1,
+                B = _joint.Across(_entryPosition), Display = display, First = _joint.First, Last = _joint.Last });
             _remote = true;
             NativeMethods.SetCursorPos(_anchor.X, _anchor.Y);
             if (!_cursorHidden)
@@ -221,7 +228,7 @@ namespace LanHandoff
                 _cursorHidden = false;
             }
             Point entry = ScreenEdge.Entry(_sourceBounds, ScreenEdge.Local(_placement),
-                position < 0 ? _entryPosition : position);
+                position < 0 ? _entryPosition : _joint.Back(position));
             _lastX = entry.X;
             _lastY = entry.Y;
             NativeMethods.SetCursorPos(entry.X, entry.Y);
@@ -247,10 +254,11 @@ namespace LanHandoff
                     {
                         _placement = next.Side;
                         _client = next.Client;
-                        if (IsOuterEdge(bounds, point))
+                        Rectangle[] sources = Placement.Monitors();
+                        if (bounds == sources[Placement.Index(next.Device.Layout.Source, sources.Length)] && IsOuterEdge(bounds, point))
                         {
-                            ActivateRemote(point, bounds);
-                            return new IntPtr(1);
+                            ActivateRemote(point, bounds, next);
+                            if (_remote) return new IntPtr(1);
                         }
                     }
                     _lastX = point.X;
@@ -394,6 +402,7 @@ namespace LanHandoff
                 await client.ConnectAsync(parsed.ToString(), (int)_portBox.Value, code, ConfirmFingerprint, _remember.Checked, saved);
                 if (_controller != client || !client.IsConnected) return;
                 Device connected = client.Paired ?? saved ?? new Device { Host = parsed.ToString(), Port = (int)_portBox.Value };
+                connected.Layout = _draft.Copy();
                 _screens.Add(new LinkedScreen(client, connected, SelectedPlacement()));
                 _map.Invalidate();
                 _hooks = new InputHookManager(_screens, SetStatus);
@@ -470,6 +479,7 @@ namespace LanHandoff
                 text => ReceiveClipboardText(server.Clipboard, text));
             try
             {
+                server.Identify = (index, id) => Post(delegate { if (_server == server) IdentifyMonitor(index, id); });
                 server.Start((int)_portBox.Value, false, _remember.Checked ? _store : null);
                 if (_store != null)
                 {
@@ -496,6 +506,7 @@ namespace LanHandoff
         {
             if (_hooks != null) _hooks.Dispose();
             _hooks = null;
+            if (_screens.Find(_controller) != null) _draft = _screens.Find(_controller).Device.Layout.Copy();
             CloseGroup();
             if (_controller != null) _controller.Dispose();
             _controller = null;
@@ -597,6 +608,8 @@ namespace LanHandoff
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            int dark=1;
+            NativeMethods.DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int));
             _listening = NativeMethods.AddClipboardFormatListener(Handle);
         }
 
@@ -737,6 +750,9 @@ namespace LanHandoff
 
     internal static class NativeMethods
     {
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
         public const int SW_RESTORE = 9;
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]

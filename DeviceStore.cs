@@ -14,6 +14,7 @@ namespace LanHandoff
         public string Pin;
         public byte[] Secret;
         public PeerPlacement Side;
+        public Placement Layout = new Placement();
         public override string ToString() { return Host + "  ·  " + Port; }
     }
 
@@ -47,6 +48,15 @@ namespace LanHandoff
                 for (int i = 0; i < count; i++)
                     Devices.Add(new Device { Host = r.ReadString(), Port = r.ReadInt32(), Pin = r.ReadString(),
                         Secret = Blob(r,32), Side = (PeerPlacement)r.ReadInt32() });
+                // Earlier profiles ended immediately after the device list.
+                if (r.BaseStream.Position < r.BaseStream.Length)
+                    foreach (Device d in Devices)
+                    {
+                        d.Layout.Source = r.ReadInt32();
+                        d.Layout.Destination = r.ReadInt32();
+                        d.Layout.Scale = Math.Max(25, Math.Min(200, r.ReadInt32()));
+                        d.Layout.Offset = r.ReadInt32();
+                    }
             }
         }
 
@@ -79,6 +89,11 @@ namespace LanHandoff
                 foreach (Device d in Devices)
                 {
                     w.Write(d.Host); w.Write(d.Port); w.Write(d.Pin); Blob(w,d.Secret); w.Write((int)d.Side);
+                }
+                foreach (Device d in Devices)
+                {
+                    w.Write(d.Layout.Source); w.Write(d.Layout.Destination);
+                    w.Write(d.Layout.Scale); w.Write(d.Layout.Offset);
                 }
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
