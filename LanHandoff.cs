@@ -542,7 +542,7 @@ namespace LanHandoff
             if (_controller != null)
             {
                 _retry = false;
-                if(_store!=null) { _store.Preferred=""; foreach(Device d in _store.Devices) d.Options.Restore=false; }
+                if(_store!=null) foreach(Device d in _store.Devices) if(d.Options.Restore) _pausedPeers.Add(d);
                 LogEvent("Группа отключена");
                 StopController();
                 SetStatus("Соединение закрыто. Можно подключиться снова.", false);
@@ -574,8 +574,7 @@ namespace LanHandoff
                 if (_controller != client || !client.IsConnected) return;
                 Device connected = client.Paired ?? saved ?? new Device { Host = parsed.ToString(), Port = (int)_portBox.Value };
                 connected.Layout = _draft.Copy();
-                connected.Options.Number=2;
-                _screens.Add(new LinkedScreen(client, connected, SelectedPlacement()));
+                _screens.Add(new LinkedScreen(client, connected, SelectedPlacement()),_store==null?null:_store.Devices);
                 _map.Invalidate();
                 _hooks = new InputHookManager(_screens, SetStatus);
                 _hooks.Start();
@@ -585,8 +584,9 @@ namespace LanHandoff
                 {
                     _activeDevice.Side = SelectedPlacement();
                     _store.Receiver = false;
-                    foreach(Device d in _store.Devices) d.Options.Restore=false;
-                    _activeDevice.Options.Restore=true;
+                    _pausedPeers.Remove(_activeDevice);
+                    _activeDevice.Options.Connected();
+                    if(saved==null) _activeDevice.Options.Restore=true;
                     _store.Remember(_activeDevice);
                     _retry = _store.Automatic;
                 }
@@ -653,6 +653,8 @@ namespace LanHandoff
                 (message, error) => Post(delegate { if (_server == server)
                 {
                     SetStatus(message,error);
+                    if(!error) server.Access.Connected();
+                    else if(message.StartsWith("Основной ПК отключился")) server.Access.Lost();
                     if(!error || message.StartsWith("Основной ПК отключился")) LogEvent(message);
                 } }),
                 text => ReceiveClipboardText(server.Clipboard, text));
@@ -684,6 +686,7 @@ namespace LanHandoff
 
         private void StopController()
         {
+            if(_clipboardCheck.Checked) _clipboardCheck.Checked=false;
             if (_hooks != null) _hooks.Dispose();
             _hooks = null;
             if (_screens.Find(_controller) != null) _draft = _screens.Find(_controller).Device.Layout.Copy();

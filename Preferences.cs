@@ -8,6 +8,20 @@ namespace LanHandoff
         public string Name="", Mac="", Wallpaper="";
         public bool Restore;
         public int Speed=100, Number;
+        public int Disconnects, Reconnects;
+        public bool Interrupted;
+
+        public void Lost()
+        {
+            Disconnects++;
+            Interrupted=true;
+        }
+
+        public void Connected()
+        {
+            if(Interrupted) Reconnects++;
+            Interrupted=false;
+        }
         public bool Mouse=true, Keyboard=true, Clipboard=true, Files=true;
     }
 

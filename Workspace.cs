@@ -57,7 +57,22 @@ namespace LanHandoff
                 {
                     string value;
                     if(!profiles.TryGetValue(names.Text.Trim(),out value)) return;
+                    if(_joining!=null || _connecting || _server!=null)
+                    { MessageBox.Show(f,"Дождитесь подключения или остановите приём."); return; }
                     var group=json.Deserialize<WorkspaceProfile>(value);
+                    var departing=new List<LinkedScreen>();
+                    for(int i=0;i<4;i++)
+                    {
+                        var peer=_screens[i];
+                        if(peer!=null && !group.Screens.Exists(x=>x.Pin==peer.Device.Pin && x.Restore)) departing.Add(peer);
+                    }
+                    if(departing.Exists(peer=>peer.Client.Transfers!=null && peer.Client.Transfers.Files.Active!=null))
+                    { MessageBox.Show(f,"Дождитесь завершения передач на отключаемых ПК."); return; }
+                    if(departing.Count>0 && !Ask("При смене профиля отключатся ПК вне группы. Продолжить?")) return;
+                    _clipboardCheck.Checked=false;
+                    foreach(var peer in departing) RemoveScreen(peer.Client,"Смена профиля",false);
+                    _pausedPeers.Clear();
+                    foreach(var device in _store.Devices) device.Options.Restore=false;
                     var p=_store.Prefs;
                     p.Delay=group.Delay;p.Corner=group.Corner;p.Modifier=group.Modifier;
                     _store.MatchPointer=group.Match;
@@ -88,7 +103,9 @@ namespace LanHandoff
                         while(!used.Add(next)) next++;
                         peer.Device.Options.Number=peer.Number=next;
                     }
-                    _map.Invalidate(); _retry=_store.Automatic;
+                    if(Current!=null) { _draft=Current.Device.Layout.Copy(); _draftSide=Current.Side; }
+                    else SelectDevice(_store.Devices.Find(x=>x.Options.Restore));
+                    _map.Invalidate(); _retry=_store.Automatic; _next=DateTime.MinValue;
                     SavePreferences(); f.Close();
                 }).SetBounds(187,206,152,42);
                 Command(f,"Удалить",null,delegate
@@ -198,6 +215,9 @@ namespace LanHandoff
                     o.Mouse=toggles[0].Checked;o.Keyboard=toggles[1].Checked;
                     o.Clipboard=toggles[2].Checked;o.Files=toggles[3].Checked;o.Restore=toggles[4].Checked;
                     if(!o.Clipboard) _clipboardCheck.Checked=false;
+                    if(d!=null && o.Restore) { _pausedPeers.Remove(d); _retry=_store.Automatic; }
+                    foreach(var transfer in AllTransfers())
+                        if(transfer!=null && transfer.Access==o && !o.Files) transfer.Files.Cancel();
                     if(d==null && _server!=null) _server.ResetInput();
                     SavePreferences(); _map.Invalidate(); f.Close();
                 });

@@ -216,7 +216,7 @@ namespace LanHandoff
         {
             lock (this)
             {
-                Devices.RemoveAll(item => item.Pin == d.Pin || (item.Host == d.Host && item.Port == d.Port));
+                Devices.RemoveAll(item => item.Pin == d.Pin);
                 if (Devices.Count >= 32) Devices.RemoveAt(0);
                 Devices.Add(d); Preferred = d.Pin;
                 Save();

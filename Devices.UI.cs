@@ -128,6 +128,7 @@ namespace LanHandoff
         private void NetworkChanged()
         {
             _next=_addressCheck=DateTime.MinValue;
+            _hints.Clear();
             _monitors=Placement.Monitors();
             if(_hooks!=null) _hooks.DisplayChanged();
             _map.Invalidate();
@@ -152,7 +153,7 @@ namespace LanHandoff
             }
             if (!_retry || !_store.Automatic || _store.Receiver || _connecting || _joining!=null ||
                 _server!=null || !_controllerMode.Checked || _screens.Count>=4 || DateTime.UtcNow<_next || _discovering) return;
-            var missing=_store.Devices.FindAll(d=>d.Options.Restore && !_screens.Contains(d));
+            var missing=_store.Devices.FindAll(d=>d.Options.Restore && !_pausedPeers.Contains(d) && !_screens.Contains(d));
             if(missing.Count==0) return;
             _next=DateTime.UtcNow.AddSeconds(4);
             Device peer=missing[(_retryIndex++ & int.MaxValue)%missing.Count];

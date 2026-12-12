@@ -10,7 +10,7 @@ namespace LanHandoff
         private int _samples,_gaps;
         private readonly System.Collections.Generic.Queue<double> _history=new System.Collections.Generic.Queue<double>();
         public double[] Samples(){lock(this) return _history.ToArray();}
-        public string Detail {get {lock(this) return "Разброс "+_variation.ToString("0.0")+" мс   ·   Пропуски "+_gaps;}}
+        public string Detail {get {lock(this) return "Разброс "+_variation.ToString("0.0")+" мс   ·   Паузы замеров "+_gaps;}}
 
         public void Record(long start, long now)
         {

@@ -92,6 +92,7 @@ namespace LanHandoff
             if (next == null || next.Offer != null) return;
             BindFiles(next,senderName);
             string destination = null;
+            Attachment automatic = null;
             next.Finished = (a, ok) =>
             {
                 var entry = TransferRecord.Create(a, senderName, true, ok);
@@ -103,7 +104,9 @@ namespace LanHandoff
             };
             next.Received = a => Post(delegate
             {
-                if (Connected(next) && next.Permitted(a) && (!(a.IsImage || a.Format!=0) || !PrivateClipboard())) FinishTransfer(next, a, destination, senderName);
+                bool stillEnabled=automatic!=a || (next==_transfers && _clipboardCheck.Checked && AutoFormat(a));
+                automatic=null;
+                if (stillEnabled && Connected(next) && next.Permitted(a) && (!(a.IsImage || a.Format!=0) || !PrivateClipboard())) FinishTransfer(next, a, destination, senderName);
                 else next.Complete(a,false);
                 destination = null;
             });
@@ -138,6 +141,7 @@ namespace LanHandoff
                 finally
                 {
                     bool agreed = accept && Connected(next) && next.Permitted(a);
+                    automatic=auto && agreed?a:null;
                     next.Decide(a, agreed);
                     if (!agreed) RecordTransfer(TransferRecord.Create(a, senderName, false, false));
                 }

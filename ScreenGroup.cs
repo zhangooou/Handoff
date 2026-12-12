@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
 using System.Windows.Forms;
 
 namespace LanHandoff
@@ -37,21 +38,33 @@ namespace LanHandoff
         public bool Contains(Device device)
         {
             return Array.Exists(_slots, s => s != null &&
-                ((device.Pin != null && device.Pin == s.Device.Pin) ||
-                 (device.Host == s.Device.Host && device.Port == s.Device.Port)));
+                (device.Pin!=null && s.Device.Pin!=null ? device.Pin==s.Device.Pin :
+                    device.Host==s.Device.Host && device.Port==s.Device.Port));
         }
 
-        public void Add(LinkedScreen screen)
+        public void Add(LinkedScreen screen, List<Device> saved=null)
         {
             int index = (int)screen.Side;
             if (index>=0 && index<4 && _slots[index]!=null) index=Array.IndexOf(_slots,null);
             if (index < 0 || index >= 4 || Contains(screen.Device) || Find(screen.Client) != null)
                 throw new InvalidOperationException("ПК уже добавлен или достигнут лимит подключений.");
             screen.Device.Side = screen.Side;
-            int preferred=screen.Device.Options.Number;
-            screen.Number=preferred>=2 && preferred<=5 && ByNumber(preferred)==null?preferred:2;
-            while(ByNumber(screen.Number)!=null) screen.Number++;
-            screen.Device.Options.Number=screen.Number;
+            int number=screen.Device.Options.Number;
+            if(number<2 || number>5 || ByNumber(number)!=null)
+            {
+                // Keep a slot for a saved member that has not reconnected yet.
+                int fallback=0;
+                for(int n=2;n<=5;n++)
+                {
+                    if(ByNumber(n)!=null) continue;
+                    if(fallback==0) fallback=n;
+                    if(saved!=null && saved.Exists(d=>d!=screen.Device && d.Options.Restore && d.Options.Number==n)) continue;
+                    fallback=n;
+                    break;
+                }
+                number=fallback;
+            }
+            screen.Number=screen.Device.Options.Number=number;
             _slots[index] = screen;
             Count++;
         }
@@ -76,6 +89,7 @@ namespace LanHandoff
         private readonly ScreenGroup _screens = new ScreenGroup();
         private static readonly string[] Directions = { "Справа", "Слева", "Сверху", "Снизу" };
         private ControllerClient _joining;
+        private readonly HashSet<Device> _pausedPeers=new HashSet<Device>();
 
         private ControllerClient NewController()
         {
@@ -110,7 +124,8 @@ namespace LanHandoff
             var removed=_screens.Find(client);
             if(removed!=null)
             {
-                if(!error) { removed.Device.Options.Restore=false; if(_store!=null && _store.Preferred==removed.Device.Pin) _store.Preferred=""; }
+                if(error) removed.Device.Options.Lost();
+                else if(removed.Device.Pin!=null) _pausedPeers.Add(removed.Device);
                 LogEvent((error?"Потеря связи · ":"Отключён · ")+removed.Device.Caption);
             }
             _screens.Remove(client);
@@ -163,9 +178,10 @@ namespace LanHandoff
                     RefreshGuard();
                 }
                 if(restoreHost!=null) d.Host=restoreHost;
-                d.Options.Restore=true;
+                if(restoreHost==null) { d.Options.Restore=true; _pausedPeers.Remove(d); }
                 if(side!=d.Side) d.Layout.Free=false;
-                _screens.Add(new LinkedScreen(client, d, side));
+                _screens.Add(new LinkedScreen(client, d, side),_store.Devices);
+                d.Options.Connected();
                 d.Side = side;
                 if(first) { _controllerMode.Enabled=false; SelectScreen(_screens.Find(client)); _connectButton.Text="Отключить"; }
                 LogEvent((restoreHost==null?"Подключён · ":"Восстановлен · ")+d.Caption);
@@ -200,7 +216,7 @@ namespace LanHandoff
                 var row = new ToolStripMenuItem(Directions[(int)screen.Side] + "  ·  " + screen.Device + "  ·  " + screen.Client.Quality) { Checked = screen.Client == _controller };
                 if (screen.Client != _controller)
                     row.DropDownItems.Add("Выбрать для буфера и файлов", null, delegate { SelectScreen(screen); });
-                row.DropDownItems.Add("Отключить этот ПК", null, delegate
+                row.DropDownItems.Add("Отключить до перезапуска", null, delegate
                 {
                     if (_screens.Count == 1) _retry = false;
                     RemoveScreen(screen.Client, "Отключён " + screen.Device.Host, false);

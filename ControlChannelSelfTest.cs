@@ -39,6 +39,7 @@ namespace LanHandoff
                 Check(!EdgeGuard.CanCross(new Rectangle(0,0,200,100),new Point(0,9),0,10),"guarded corner");
                 var magic=MainForm.MagicPacket("02:34:56:78:9a:bc");
                 Check(magic.Length==102 && magic[5]==255 && magic[6]==2 && magic[101]==188,"wake packet");
+                TestStableNumbers();
                 TestManifest();
                 TestPackets();
                 TestGeometry();
@@ -483,6 +484,30 @@ namespace LanHandoff
             accepted=0;
             sender.Files.Start(FileJob.Create(new[]{Application.ExecutablePath}));
             Check(SpinWait.SpinUntil(()=>accepted==-1,3000) && !offered,"deny file transfer before offer");
+        }
+
+        private static void TestStableNumbers()
+        {
+            var devices=new System.Collections.Generic.List<Device>();
+            for(int i=0;i<3;i++)
+                devices.Add(new Device {Host="127.0.0.1",Port=25000+i,Pin="pin"+i,Options=new DeviceOptions {Restore=true,Number=i+2}});
+            var group=new ScreenGroup();
+            using(var a=new ControllerClient(delegate{},delegate{},delegate{}))
+            using(var b=new ControllerClient(delegate{},delegate{},delegate{}))
+            using(var c=new ControllerClient(delegate{},delegate{},delegate{}))
+            {
+                devices[2].Options.Number=0;
+                group.Add(new LinkedScreen(c,devices[2],PeerPlacement.Right),devices);
+                group.Add(new LinkedScreen(b,devices[1],PeerPlacement.Left),devices);
+                group.Add(new LinkedScreen(a,devices[0],PeerPlacement.Right),devices);
+                Check(group.ByNumber(2).Client==a && group.ByNumber(3).Client==b && group.ByNumber(4).Client==c,"reserve offline member numbers");
+                group.Remove(b);
+                group.Add(new LinkedScreen(b,devices[1],PeerPlacement.Above),devices);
+                Check(group.ByNumber(3).Client==b,"manual reconnect");
+                var o=devices[1].Options;
+                o.Connected(); o.Lost(); o.Connected(); o.Connected();
+                Check(o.Disconnects==1 && o.Reconnects==1 && !o.Interrupted,"reconnect counters");
+            }
         }
 
         private static void TestManifest()
