@@ -28,6 +28,19 @@ namespace LanHandoff
         public bool Automatic, Receiver, Game, Fullscreen, Discoverable;
         public List<GameProfile> Games = new List<GameProfile>();
         public bool Light;
+        public bool KeepHistory = true;
+        public readonly List<TransferRecord> History = new List<TransferRecord>();
+
+        public void Record(TransferRecord entry)
+        {
+            lock (this)
+            {
+                if (!KeepHistory) return;
+                History.Insert(0, entry);
+                if (History.Count > 50) History.RemoveAt(50);
+                Save();
+            }
+        }
         public int AccentIndex;
         public bool MatchPointer = true;
         public int ListenPort = 24800;
@@ -73,6 +86,13 @@ namespace LanHandoff
                         Light = r.ReadBoolean();
                         AccentIndex = Math.Max(0, Math.Min(4, r.ReadInt32()));
                     }
+                    if (r.BaseStream.Position < r.BaseStream.Length)
+                    {
+                        KeepHistory = r.ReadBoolean();
+                        int entries = r.ReadInt32();
+                        if (entries < 0 || entries > 50) throw new InvalidDataException();
+                        for (int i=0; i<entries; i++) History.Add(TransferRecord.Read(r));
+                    }
                 }
             }
         }
@@ -116,6 +136,8 @@ namespace LanHandoff
                 w.Write(Games.Count);
                 foreach (var p in Games) { w.Write(p.Name); w.Write(p.Pause); w.Write(p.Speed); }
                 w.Write(Light); w.Write(AccentIndex);
+                w.Write(KeepHistory); w.Write(History.Count);
+                foreach (var item in History) item.Write(w);
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));

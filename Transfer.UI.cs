@@ -47,6 +47,7 @@ namespace LanHandoff
 
         private void ShareMenu()
         {
+            if (_transfers == null) { ShowHistory(); return; }
             var menu = new ContextMenuStrip();
             menu.Items.Add("Выбрать файл…", null, delegate
             {
@@ -60,6 +61,8 @@ namespace LanHandoff
             var drop = new ToolStripMenuItem("Отправлять через край экрана") { Checked = _edgeDrop };
             drop.Click += delegate { ToggleDrop(!_edgeDrop); };
             menu.Items.Add(drop);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("История передач", null, delegate { ShowHistory(); });
             menu.Closed += delegate { menu.Dispose(); };
             menu.Show(_share, 0, _share.Height);
         }
@@ -67,7 +70,7 @@ namespace LanHandoff
         private void BindTransfers()
         {
             Transfers next = _controller != null ? _controller.Transfers : _server != null ? _server.Transfers : null;
-            _share.Enabled = next != null;
+            _share.Text = next == null ? "История" : "Передать";
             if (next == null && _edgeDrop) ToggleDrop(false);
             for (int i = 0; i < 4; i++)
                 if (_screens[i] != null) BindPeer(_screens[i].Client.Transfers, _screens[i].Device.Host);
@@ -82,10 +85,18 @@ namespace LanHandoff
         {
             if (next == null || next.Offer != null) return;
             string destination = null;
-            next.Status = message => Post(delegate { if (Connected(next)) SetStatus(senderName + " · " + message, false); });
+            next.Finished = (a, ok) =>
+            {
+                var entry = TransferRecord.Create(a, senderName, true, ok);
+                Post(delegate
+                {
+                    if (Connected(next)) SetStatus(senderName + (ok ? " · Данные приняты." : " · Передача отменена."), false);
+                    RecordTransfer(entry);
+                });
+            };
             next.Received = a => Post(delegate
             {
-                if (Connected(next)) FinishTransfer(next, a, destination);
+                if (Connected(next)) FinishTransfer(next, a, destination, senderName);
                 destination = null;
             });
             next.Offer = a => Post(delegate
@@ -112,7 +123,12 @@ namespace LanHandoff
                     }
                 }
                 catch (Exception ex) { SetStatus(ex.Message, true); }
-                finally { next.Decide(a, accept && Connected(next)); }
+                finally
+                {
+                    bool agreed = accept && Connected(next);
+                    next.Decide(a, agreed);
+                    if (!agreed) RecordTransfer(TransferRecord.Create(a, senderName, false, false));
+                }
             });
         }
 
@@ -182,7 +198,7 @@ namespace LanHandoff
             return false;
         }
 
-        private void FinishTransfer(Transfers target, Attachment a, string destination)
+        private void FinishTransfer(Transfers target, Attachment a, string destination, string senderName)
         {
             bool success = false;
             try
@@ -204,7 +220,11 @@ namespace LanHandoff
                 SetStatus(a.IsImage ? "Изображение в буфере. Нажмите Ctrl+V." : "Файл сохранён. " + Path.GetFileName(destination), false);
             }
             catch (Exception ex) { SetStatus((success ? "Файл сохранён. " : "") + ex.Message, true); }
-            finally { target.Complete(a, success); }
+            finally
+            {
+                target.Complete(a, success);
+                RecordTransfer(TransferRecord.Create(a, senderName, false, success));
+            }
         }
     }
 }

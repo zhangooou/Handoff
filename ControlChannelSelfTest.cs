@@ -266,7 +266,8 @@ namespace LanHandoff
             using (var receipt = new ManualResetEventSlim())
             {
                 bool received = false;
-                source.Status = delegate { receipt.Set(); };
+                bool? accepted = null;
+                source.Finished = (a, ok) => { if (a == file) accepted = ok; receipt.Set(); };
                 destination.Received = a =>
                 {
                     received = a.Name == file.Name && System.Linq.Enumerable.SequenceEqual(a.Data, bytes);
@@ -274,11 +275,11 @@ namespace LanHandoff
                 };
                 destination.Offer = a => destination.Decide(a, false);
                 source.Start(file);
-                Check(receipt.Wait(3000) && !received, "declined file");
+                Check(receipt.Wait(3000) && !received && accepted == false, "declined file");
                 receipt.Reset();
                 destination.Offer = a => destination.Decide(a, true);
                 source.Start(file);
-                Check(receipt.Wait(3000) && received, "multi-block TLS file");
+                Check(receipt.Wait(3000) && received && accepted == true, "multi-block TLS file");
             }
         }
 
@@ -298,11 +299,21 @@ namespace LanHandoff
                     client.ConnectAsync("127.0.0.1", port, receiver.PairingCode, fp => fp == receiver.Fingerprint, true).GetAwaiter().GetResult();
                     Check(client.Paired != null && receiver.TrustedOnly && store.HasController, "saved pair");
                     client.Paired.Layout = new Placement { Source = 1, Destination = 2, Offset = -145, Scale = 125 };
+                    for (int i=0; i<50; i++) store.History.Add(new TransferRecord { Name="old", Peer="test" });
+                    store.Record(TransferRecord.Create(new Attachment { Name="test.bin", Size=123 }, "PC", true, true));
                     store.Light=true; store.AccentIndex=3;
                     store.Games.Add(new GameProfile { Name = "sample.exe", Pause = false, Speed = 125 });
                     store.Remember(client.Paired);
                 }
                 store = new DeviceStore(root);
+                Check(store.History.Count == 50 && store.History[0].Name == "test.bin" && store.History[0].Success &&
+                    store.History[0].Sending && store.History[0].Size == 123, "bounded history");
+                store.History.Clear();
+                store.KeepHistory = false;
+                store.Record(new TransferRecord());
+                store.Save();
+                var cleared = new DeviceStore(root);
+                Check(!cleared.KeepHistory && cleared.History.Count == 0, "history cleared and disabled");
                 Check(store.Light && store.AccentIndex==3, "palette persistence");
                 Check(GameProfile.Find(store.Games, "Sample.EXE").Speed == 125 && !store.Games[0].Pause, "game profile persisted");
                 Device device = store.Devices[0];

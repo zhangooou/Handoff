@@ -89,7 +89,7 @@ namespace LanHandoff
         private bool _approved, _sending, _delivered;
         private int _received, _sent;
         public Action<Attachment> Offer, Received;
-        public Action<string> Status;
+        public Action<Attachment, bool> Finished;
 
         public Transfers(Action<InputPacket> queue) { _queue = queue; }
 
@@ -187,6 +187,7 @@ namespace LanHandoff
             else
             {
                 bool ok = reader.ReadBoolean();
+                Attachment result;
                 lock (this)
                 {
                     if (_outgoing == null || (type == WireMessage.Decision) == _sending)
@@ -198,9 +199,10 @@ namespace LanHandoff
                         return;
                     }
                     _sending = false;
+                    result = _outgoing;
                     _outgoing = null;
                 }
-                if (Status != null) Status(ok ? "Получатель принял данные." : "Передача отменена.");
+                if (Finished != null) Finished(result, ok);
             }
         }
     }
