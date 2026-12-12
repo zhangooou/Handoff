@@ -160,6 +160,35 @@ namespace LanHandoff
         public int Speed = 100;
         private readonly PointerMotion _motion = new PointerMotion();
         private readonly System.Windows.Forms.Timer _switchTimer = new System.Windows.Forms.Timer { Interval = 25 };
+        public Preferences Preferences=new Preferences();
+        public Action TogglePause;
+        private int _lastPause;
+        private readonly System.Windows.Forms.Timer _edgeTimer=new System.Windows.Forms.Timer();
+        private LinkedScreen _waiting;
+        private int _waitingEdge;
+        public ControllerClient Active {get {return _remote?_client:null;}}
+        private bool ModifierDown()
+        {
+            int m=Preferences.Modifier;
+            return m==0 || NativeMethods.IsKeyDown(m==1?16:m==2?17:18);
+        }
+
+        private void EdgeReady(object sender,EventArgs args)
+        {
+            _edgeTimer.Stop();
+            var next=_waiting; _waiting=null;
+            if(next==null || _paused || _remote || _screens.Find(next.Client)!=next || !ModifierDown() || Control.MouseButtons!=MouseButtons.None) return;
+            Point point=Cursor.Position;
+            var bounds=Screen.FromPoint(point).Bounds;
+            int edge=_waitingEdge;
+            if((edge==0?point.X-bounds.Left:edge==1?bounds.Right-1-point.X:edge==2?point.Y-bounds.Top:bounds.Bottom-1-point.Y)>1 ||
+                !EdgeGuard.CanCross(bounds,point,edge,Preferences.Corner)) return;
+            var sources=Placement.Monitors();
+            _placement=SideFor(edge);
+            if(bounds!=sources[Placement.Index(next.Device.Layout.Source,sources.Length)] || !IsOuterEdge(bounds,point)) return;
+            _client=next.Client;
+            ActivateRemote(point,bounds,next);
+        }
         private int _heldFunction;
         private LinkedScreen _pendingSwitch;
         private DateTime _switchDeadline;
@@ -204,6 +233,7 @@ namespace LanHandoff
             _screens = screens;
             _status = status;
             _switchTimer.Tick += SwitchWhenReleased;
+            _edgeTimer.Tick+=EdgeReady;
             _mouseProc = MouseCallback;
             _keyboardProc = KeyboardCallback;
         }
@@ -226,7 +256,7 @@ namespace LanHandoff
         {
             if (DateTime.UtcNow > _switchDeadline) { _switchTimer.Stop(); return; }
             if (_heldFunction != 0 || NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) ||
-                NativeMethods.IsKeyDown(NativeMethods.VK_MENU)) return;
+                NativeMethods.IsKeyDown(NativeMethods.VK_MENU) || NativeMethods.IsKeyDown(16)) return;
             _switchTimer.Stop();
             LinkedScreen screen = _pendingSwitch;
             _pendingSwitch = null;
@@ -268,7 +298,7 @@ namespace LanHandoff
         {
             int display=Placement.Index(screen.Device.Layout.Destination,_client.Displays.Length);
             _client.Enqueue(new InputPacket { Type=WireMessage.SetReturnEdge,A=edge,B=mapped,Display=display,First=0,Last=65535 });
-            _motion.Configure(_sourceBounds.Size,_client.Displays[display],MatchPointer,Speed);
+            _motion.Configure(_sourceBounds.Size,_client.Displays[display],MatchPointer,Speed*screen.Device.Options.Speed/100);
         }
 
         private bool IsOuterEdge(Rectangle bounds, Point point)
@@ -310,6 +340,7 @@ namespace LanHandoff
                     Rectangle bounds = Screen.FromPoint(point).Bounds;
                     if(point.X>bounds.Left+1 && point.X<bounds.Right-2 && point.Y>bounds.Top+1 && point.Y<bounds.Bottom-2)
                     {
+                        if(_edgeTimer.Enabled){_edgeTimer.Stop();_waiting=null;}
                         _lastX=point.X; _lastY=point.Y;
                         return NativeMethods.CallNextHookEx(_mouseHook,code,wParam,lParam);
                     }
@@ -322,7 +353,16 @@ namespace LanHandoff
                         _client = next.Client;
                         if (bounds == sources[Placement.Index(next.Device.Layout.Source, sources.Length)] && IsOuterEdge(bounds, point))
                         {
-                            ActivateRemote(point, bounds, next);
+                            int edge=ScreenEdge.Local(_placement);
+                            if(ModifierDown() && EdgeGuard.CanCross(bounds,point,edge,Preferences.Corner))
+                            {
+                                if(Preferences.Delay==0) ActivateRemote(point,bounds,next);
+                                else if(!_edgeTimer.Enabled || _waiting!=next)
+                                {
+                                    _waiting=next; _waitingEdge=edge;
+                                    _edgeTimer.Interval=Preferences.Delay; _edgeTimer.Start();
+                                }
+                            }
                             if (_remote) return new IntPtr(1);
                         }
                     }
@@ -376,10 +416,25 @@ namespace LanHandoff
                 if (up) _heldFunction = 0;
                 return new IntPtr(1);
             }
-            if (!injected && down && key >= (int)Keys.F1 && key <= (int)Keys.F5 &&
-                NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) && NativeMethods.IsKeyDown(NativeMethods.VK_MENU))
+            Keys mods=Control.ModifierKeys;
+            if(!injected && down && EdgeGuard.Matches(Preferences.PauseKey,key,mods))
             {
-                int number = key - (int)Keys.F1 + 1;
+                _heldFunction=key;
+                int now=Environment.TickCount;
+                if(_lastPause!=0 && unchecked((uint)(now-_lastPause))<=480)
+                {
+                    if(TogglePause!=null) TogglePause();
+                    _lastPause=0;
+                }
+                else _lastPause=now;
+                return new IntPtr(1);
+            }
+            int number=0;
+            if(!injected && down)
+                for(int i=0;i<5;i++)
+                    if(EdgeGuard.Matches(Preferences.KeysForScreen[i]|Preferences.ShortcutModifiers,key,mods)) number=i+1;
+            if (number>0)
+            {
                 LinkedScreen target = _screens.ByNumber(number);
                 if ((number == 1 && _remote) || (!_paused && target != null))
                 {
@@ -414,6 +469,7 @@ namespace LanHandoff
         public void Dispose()
         {
             DeactivateRemote();
+            _edgeTimer.Dispose();
             _switchTimer.Dispose();
             if (_mouseHook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_mouseHook);
             if (_keyboardHook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_keyboardHook);

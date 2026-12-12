@@ -20,7 +20,7 @@ namespace LanHandoff
         public string Exclude="KeePass.exe;KeePassXC.exe;1Password.exe;Bitwarden.exe";
         public int[] KeysForScreen={112,113,114,115,116};
         public int ShortcutModifiers=(int)(Keys.Control|Keys.Alt);
-        public int PauseKey=(int)Keys.F10;
+        public int PauseKey=(int)(Keys.Control|Keys.Alt|Keys.F10);
         public List<string> Events=new List<string>();
         public Dictionary<string,string> Spaces=new Dictionary<string,string>();
     }

@@ -63,6 +63,8 @@ namespace LanHandoff
             _guardHint.ForeColor = held ? Accent : Muted;
             if (_hooks != null)
             {
+                if(_store!=null) _hooks.Preferences=_store.Prefs;
+                _hooks.TogglePause=delegate { Post(delegate { _game.Checked=!_game.Checked; }); };
                 _hooks.MatchPointer = _store == null || _store.MatchPointer;
                 _hooks.Speed = profile == null ? 100 : profile.Speed;
                 _hooks.Paused = held;

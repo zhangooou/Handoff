@@ -220,9 +220,9 @@ namespace LanHandoff
             {
                 var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown,
                     WrapContents = false, Padding = new Padding(22), Dock = DockStyle.Fill };
-                var draftGames = _store.Games.ConvertAll(p => p.Copy());
-                var games = ToolButton("Профили игр", 155);
-                games.Click += delegate { ProfileDialog(box, draftGames); };
+
+                var games = ToolButton("Клавиши и игры", 155);
+                games.Click += delegate { ControlsDialog(); };
                 var light = Option("Светлая тема", _store.Light);
                 int accentIndex = _store.AccentIndex;
                 var accent = new AppButton("Акцент · " + AccentNames[accentIndex]) { Drop = true, Width=190, Height=34 };
@@ -270,7 +270,6 @@ namespace LanHandoff
                     _store.Light = light.Checked;
                     _store.AccentIndex = accentIndex;
                     ApplyPalette(_store.Light, _store.AccentIndex);
-                    _store.Games = draftGames;
                     _store.MatchPointer = pointer.Checked;
                     _store.Discoverable = discover.Checked;
                     _store.Automatic = automatic.Checked;

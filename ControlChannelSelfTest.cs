@@ -35,6 +35,8 @@ namespace LanHandoff
                 quality.Record(hz, hz + hz/100);
                 Check(quality.Describe(hz*2).Contains("10 мс") && quality.Describe(hz*5) == "Нет ответа", "RTT and stale link");
                 TestUpdates();
+                Check(EdgeGuard.Matches((int)(Keys.Control|Keys.F2),113,Keys.Control) && !EdgeGuard.Matches(113,113,Keys.Control),"shortcut modifiers");
+                Check(!EdgeGuard.CanCross(new Rectangle(0,0,200,100),new Point(0,9),0,10),"guarded corner");
                 TestPackets();
                 TestGeometry();
                 TestDisplayLayout();

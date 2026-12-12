@@ -156,7 +156,7 @@ namespace LanHandoff
             _statusLabel=Caption(_page,"",9.5f,Muted);
             _shortcut=Caption(_page,"Возврат    Ctrl + Alt + F12",9.5f,Muted,true);
             _shortcut.TextAlign=ContentAlignment.MiddleRight;
-            _toolTips.SetToolTip(_shortcut,"Ctrl + Alt + F1…F5 — переход на экран по номеру. F1 — этот ПК.");
+            _toolTips.SetToolTip(_shortcut,"Настройте переходы в разделе «Клавиши и игры».");
 
             _controllerMode.CheckedChanged+=delegate { UpdateMode(); };
             _targetMode.CheckedChanged+=delegate { UpdateMode(); };
@@ -308,7 +308,8 @@ namespace LanHandoff
             {
                 _selectedHost.Text="Экран "+(Current==null?2:Current.Number)+"   ·   "+_ipBox.Text;
                 _selectedInfo.Text=Dimensions(RemoteSize(Plan,Current))+"    ·    "+Directions[(int)SelectedPlacement()]+"    ·    "+_controller.Quality;
-                _selectedNote.Text="Переход на этот ПК    Ctrl + Alt + F"+(Current==null?2:Current.Number)+"     ·     Назад    Ctrl + Alt + F1";
+                var prefs=_store==null?new Preferences():_store.Prefs;
+                _selectedNote.Text="Переход    "+Chord(prefs.KeysForScreen[(Current==null?2:Current.Number)-1]|prefs.ShortcutModifiers)+"    ·    Назад    "+Chord(prefs.KeysForScreen[0]|prefs.ShortcutModifiers);
             }
             _networkTitle.Text=receiver?"Данные для подключения":live?"Выбранный компьютер":"Подключение";
             _connectButton.Text=live?(_screens.Count>1?"Отключить все":"Отключить"):"Подключить";
