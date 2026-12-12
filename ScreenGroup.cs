@@ -29,6 +29,11 @@ namespace LanHandoff
             return Array.Find(_slots, s => s != null && s.Client == client);
         }
 
+        public LinkedScreen ByNumber(int number)
+        {
+            return Array.Find(_slots, s => s != null && s.Number == number);
+        }
+
         public bool Contains(Device device)
         {
             return Array.Exists(_slots, s => s != null &&

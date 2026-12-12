@@ -156,6 +156,8 @@ namespace LanHandoff
             _statusLabel=Caption(_page,"",9.5f,Muted);
             _shortcut=Caption(_page,"Возврат    Ctrl + Alt + F12",9.5f,Muted,true);
             _shortcut.TextAlign=ContentAlignment.MiddleRight;
+            _toolTips.SetToolTip(_shortcut,"Ctrl + Alt + F1…F5 — переход на экран по номеру. F1 — этот ПК.");
+
             _controllerMode.CheckedChanged+=delegate { UpdateMode(); };
             _targetMode.CheckedChanged+=delegate { UpdateMode(); };
             _viewport.SizeChanged+=delegate { ArrangeDashboard(); };
@@ -306,7 +308,7 @@ namespace LanHandoff
             {
                 _selectedHost.Text="Экран "+(Current==null?2:Current.Number)+"   ·   "+_ipBox.Text;
                 _selectedInfo.Text=Dimensions(RemoteSize(Plan,Current))+"    ·    "+Directions[(int)SelectedPlacement()]+"    ·    "+_controller.Quality;
-                _selectedNote.Text=_screens.Count>1?"Нажмите на экран, чтобы сменить получателя файлов.":"Чтобы добавить ещё один ПК, откройте меню «Экраны».";
+                _selectedNote.Text="Переход на этот ПК    Ctrl + Alt + F"+(Current==null?2:Current.Number)+"     ·     Назад    Ctrl + Alt + F1";
             }
             _networkTitle.Text=receiver?"Данные для подключения":live?"Выбранный компьютер":"Подключение";
             _connectButton.Text=live?(_screens.Count>1?"Отключить все":"Отключить"):"Подключить";

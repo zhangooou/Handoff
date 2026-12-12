@@ -156,6 +156,10 @@ namespace LanHandoff
         public bool MatchPointer = true;
         public int Speed = 100;
         private readonly PointerMotion _motion = new PointerMotion();
+        private readonly System.Windows.Forms.Timer _switchTimer = new System.Windows.Forms.Timer { Interval = 25 };
+        private int _heldFunction;
+        private LinkedScreen _pendingSwitch;
+        private DateTime _switchDeadline;
         private bool _paused;
         public bool Paused
         {
@@ -174,6 +178,7 @@ namespace LanHandoff
         {
             _screens = screens;
             _status = status;
+            _switchTimer.Tick += SwitchWhenReleased;
             _mouseProc = MouseCallback;
             _keyboardProc = KeyboardCallback;
         }
@@ -190,6 +195,29 @@ namespace LanHandoff
             NativeMethods.GetCursorPos(out p);
             _lastX = p.X;
             _lastY = p.Y;
+        }
+
+        private void SwitchWhenReleased(object sender, EventArgs args)
+        {
+            if (DateTime.UtcNow > _switchDeadline) { _switchTimer.Stop(); return; }
+            if (_heldFunction != 0 || NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) ||
+                NativeMethods.IsKeyDown(NativeMethods.VK_MENU)) return;
+            _switchTimer.Stop();
+            LinkedScreen screen = _pendingSwitch;
+            _pendingSwitch = null;
+            if (screen == null) { DeactivateRemote(); return; }
+            if (_paused || !screen.Client.IsConnected || _screens.Find(screen.Client) != screen) return;
+            if (_remote && _client == screen.Client) return;
+            DeactivateRemote();
+            var screens = Placement.Monitors();
+            var plan = screen.Device.Layout;
+            Rectangle source = screens[Placement.Index(plan.Source, screens.Length)];
+            _placement = screen.Side;
+            _client = screen.Client;
+            var remote = _client.Displays[Placement.Index(plan.Destination, _client.Displays.Length)];
+            Joint joint = plan.Seam(source.Size, remote, screen.Side);
+            Point point = ScreenEdge.Entry(source, ScreenEdge.Local(screen.Side), joint.Back((joint.First + joint.Last) / 2));
+            ActivateRemote(point, source, screen);
         }
 
         private void ActivateRemote(Point point, Rectangle bounds, LinkedScreen screen)
@@ -309,9 +337,32 @@ namespace LanHandoff
             bool down = message == NativeMethods.WM_KEYDOWN || message == NativeMethods.WM_SYSKEYDOWN;
             bool up = message == NativeMethods.WM_KEYUP || message == NativeMethods.WM_SYSKEYUP;
 
+            // Finish the modifier releases on the same PC that received their key-down events.
+            int key = (int)data.vkCode;
+            if (!injected && key == _heldFunction && key != 0)
+            {
+                if (up) _heldFunction = 0;
+                return new IntPtr(1);
+            }
+            if (!injected && down && key >= (int)Keys.F1 && key <= (int)Keys.F5 &&
+                NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) && NativeMethods.IsKeyDown(NativeMethods.VK_MENU))
+            {
+                int number = key - (int)Keys.F1 + 1;
+                LinkedScreen target = _screens.ByNumber(number);
+                if ((number == 1 && _remote) || (!_paused && target != null))
+                {
+                    _heldFunction = key;
+                    _pendingSwitch = target;
+                    _switchDeadline = DateTime.UtcNow.AddSeconds(4);
+                    _switchTimer.Start();
+                    return new IntPtr(1);
+                }
+            }
+
             if (_remote && down && data.vkCode == NativeMethods.VK_F12 &&
                 NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) && NativeMethods.IsKeyDown(NativeMethods.VK_MENU))
             {
+                _switchTimer.Stop();
                 DeactivateRemote();
                 return new IntPtr(1);
             }
@@ -331,6 +382,7 @@ namespace LanHandoff
         public void Dispose()
         {
             DeactivateRemote();
+            _switchTimer.Dispose();
             if (_mouseHook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_mouseHook);
             if (_keyboardHook != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_keyboardHook);
             _mouseHook = IntPtr.Zero;

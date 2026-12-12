@@ -110,6 +110,7 @@ namespace LanHandoff
                 int number = left.Number;
                 group.Move(left, PeerPlacement.Above);
                 Check(group[1] == upper && group[2] == left && left.Number == number, "swap screens");
+                Check(group.ByNumber(number) == left && group.ByNumber(1) == null, "hotkey follows screen after swap");
                 group.Move(left, PeerPlacement.Left);
                 group.Remove(clients[0]);
                 Check(group.Count == 3 && group.Crossing(bounds, points[0], 500, 400) == null, "free edge");
