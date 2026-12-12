@@ -52,7 +52,15 @@ namespace LanHandoff
         private bool _remote;
         public DeviceOptions Access=new DeviceOptions();
         private readonly object _inputLock=new object();
-        public void ResetInput(){ lock(_inputLock) ReleaseAllKeys(); }
+        public void ResetInput()
+        {
+            lock(_inputLock)
+            {
+                var current=_channel;
+                if(_remote && current!=null) current.Send(new InputPacket {Type=WireMessage.ReturnControl,A=-1});
+                ReleaseAllKeys();
+            }
+        }
         public LinkQuality Metrics { get {var session=_channel;return session==null?null:session.Quality;} }
 
         public TargetServer(Action<string, bool> status, Action<string> clipboardReceived)
@@ -261,7 +269,7 @@ namespace LanHandoff
                     lock(_inputLock) if (_remote && Access.Mouse) ApplyMouseWheel(delta);
                     break;
                 case WireMessage.ReleaseAll:
-                    ResetInput();
+                    lock(_inputLock) ReleaseAllKeys();
                     break;
                 case WireMessage.ClipboardText:
                     string text=WireProtocol.ReadClipboardText(reader);

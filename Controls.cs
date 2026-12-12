@@ -78,7 +78,9 @@ namespace LanHandoff
                     var games=_store.Games.ConvertAll(g=>g.Copy());
                     ProfileDialog(f,games); _store.Games=games; SavePreferences();
                 }).SetBounds(22,500,159,42);
-                f.ShowDialog(this);
+                if(_hooks!=null) _hooks.EditingShortcuts=true;
+                try { f.ShowDialog(this); }
+                finally { if(_hooks!=null) _hooks.EditingShortcuts=false; }
             }
         }
 

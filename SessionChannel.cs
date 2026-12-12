@@ -67,6 +67,9 @@ namespace LanHandoff
 
         private void WriteLoop(BinaryWriter writer)
         {
+            // Batch the fields of each packet into one TLS write, without a delay timer.
+            var frame=new MemoryStream(65568);
+            var buffer=new BinaryWriter(frame);
             Stopwatch clock = Stopwatch.StartNew();
             try
             {
@@ -82,11 +85,14 @@ namespace LanHandoff
                     InputPacket packet = _queue.Take(Math.Max(0, HeartbeatMs - (int)clock.ElapsedMilliseconds));
                     if (packet == null) continue;
                     if (packet.Type == WireMessage.ClipboardText && (!Clipboard.Enabled || !_access.Clipboard)) continue;
-                    WritePacket(writer, packet);
+                    frame.SetLength(0);
+                    WritePacket(buffer,packet);
+                    writer.Write(frame.GetBuffer(),0,(int)frame.Length);
+                    writer.Flush();
                     if (packet.Type == WireMessage.Block) Transfers.AfterBlock();
                 }
             }
-            finally { Dispose(); }
+            finally { buffer.Dispose(); Dispose(); }
         }
 
         internal static void WritePacket(BinaryWriter writer, InputPacket packet)

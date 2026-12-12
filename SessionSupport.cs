@@ -14,6 +14,8 @@ namespace LanHandoff
     internal sealed class PacketQueue
     {
         private readonly Queue<InputPacket> _items = new Queue<InputPacket>();
+        private readonly Queue<InputPacket> _bulk=new Queue<InputPacket>();
+        private int _burst;
         private InputPacket _tailMove;
         private bool _closed;
 
@@ -22,6 +24,14 @@ namespace LanHandoff
             lock (_items)
             {
                 if (_closed) return;
+                // Keep transfer order intact. A sustained input burst still yields to one block.
+                if((packet.Type>=WireMessage.Offer && packet.Type<=WireMessage.Receipt) ||
+                    (packet.Type>=WireMessage.Bundle && packet.Type<=WireMessage.CancelFile))
+                {
+                    _bulk.Enqueue(packet);
+                    Monitor.Pulse(_items);
+                    return;
+                }
                 if (packet.Type == WireMessage.MouseMove && _tailMove != null)
                 {
                     _tailMove.A += packet.A;
@@ -38,7 +48,13 @@ namespace LanHandoff
         {
             lock (_items)
             {
-                if (!_closed && _items.Count == 0) Monitor.Wait(_items, waitMs);
+                if (!_closed && _items.Count==0 && _bulk.Count==0) Monitor.Wait(_items,waitMs);
+                if(_bulk.Count!=0 && (_items.Count==0 || _burst>=16))
+                {
+                    _burst=0;
+                    return _bulk.Dequeue();
+                }
+                _burst=_bulk.Count==0?0:_burst+1;
                 if (_items.Count == 0) return null;
                 InputPacket packet = _items.Dequeue();
                 if (_items.Count == 0) _tailMove = null;
@@ -52,6 +68,7 @@ namespace LanHandoff
             {
                 _closed = true;
                 _items.Clear();
+                _bulk.Clear();
                 _tailMove = null;
                 Monitor.PulseAll(_items);
             }

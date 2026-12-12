@@ -129,7 +129,7 @@ namespace LanHandoff
         {
             _next=_addressCheck=DateTime.MinValue;
             _monitors=Placement.Monitors();
-            if(_hooks!=null) _hooks.DeactivateRemote();
+            if(_hooks!=null) _hooks.DisplayChanged();
             _map.Invalidate();
             UpdateDiscovery();
         }

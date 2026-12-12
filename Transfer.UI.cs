@@ -103,7 +103,7 @@ namespace LanHandoff
             };
             next.Received = a => Post(delegate
             {
-                if (Connected(next) && next.Permitted(a)) FinishTransfer(next, a, destination, senderName);
+                if (Connected(next) && next.Permitted(a) && (!(a.IsImage || a.Format!=0) || !PrivateClipboard())) FinishTransfer(next, a, destination, senderName);
                 else next.Complete(a,false);
                 destination = null;
             });
@@ -115,7 +115,8 @@ namespace LanHandoff
                 bool accept = false;
                 try
                 {
-                    if(auto) accept=true;
+                    if((a.IsImage || a.Format!=0) && PrivateClipboard()) accept=false;
+                    else if(auto) accept=true;
                     else if(a.Format!=0) accept=Ask(senderName+" · Принять форматированный текст в буфер?");
                     else if (a.IsImage) accept = Ask(senderName + " • Принять изображение " + a.Width + " × " + a.Height + " в буфер обмена?");
                     else
@@ -136,7 +137,7 @@ namespace LanHandoff
                 catch (Exception ex) { SetStatus(ex.Message, true); }
                 finally
                 {
-                    bool agreed = accept && Connected(next);
+                    bool agreed = accept && Connected(next) && next.Permitted(a);
                     next.Decide(a, agreed);
                     if (!agreed) RecordTransfer(TransferRecord.Create(a, senderName, false, false));
                 }

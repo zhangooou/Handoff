@@ -166,24 +166,36 @@ namespace LanHandoff
             if(_drop.Targeting) return;
             Point p = Cursor.Position;
             Rectangle bounds = Screen.FromPoint(p).Bounds;
-            for (int i = 0; i < 4; i++)
+            var monitors=Placement.Monitors();
+            var boxes=_screens.Boxes(bounds.Size,Array.IndexOf(monitors,bounds));
+            for(int side=0;side<4;side++)
             {
-                LinkedScreen screen = _screens[i];
-                if (screen == null && (i != 1 || _server == null)) continue;
-                Transfers target = screen == null ? _server.Transfers : screen.Client.Transfers;
-                if (target == null) continue;
-                int side=screen==null?1:(int)screen.Side;
-                Rectangle zone=DesktopDrop.Zone(bounds,side);
-                if (!zone.Contains(p)) continue;
-                if (screen != null)
+                int edge=ScreenEdge.Local((PeerPlacement)side);
+                if(!ScreenEdge.IsExterior(bounds,edge,p,monitors)) continue;
+                int offset;
+                int id=Topology.Neighbor(boxes,0,edge,ScreenEdge.Position(bounds,edge,p),out offset);
+                var screen=id<1?null:_screens[id-1];
+                if(screen==null && (side!=1 || _server==null)) continue;
+                var target=screen==null?_server.Transfers:screen.Client.Transfers;
+                if(target==null || !target.Access.Files) continue;
+                var segment=bounds;
+                if(id>0)
                 {
-                    var plan = screen.Device.Layout;
-                    var monitors = Placement.Monitors();
-                    if (bounds != monitors[Placement.Index(plan.Source, monitors.Length)]) continue;
+                    var peer=boxes[id];
+                    if(side<2)
+                    {
+                        segment.Y+=Math.Max(0,peer.Top);
+                        segment.Height=Math.Min(peer.Bottom,bounds.Height)-Math.Max(0,peer.Top);
+                    }
+                    else
+                    {
+                        segment.X+=Math.Max(0,peer.Left);
+                        segment.Width=Math.Min(peer.Right,bounds.Width)-Math.Max(0,peer.Left);
+                    }
                 }
-                if (!ScreenEdge.IsExterior(bounds, ScreenEdge.Local((PeerPlacement)side), p,
-                    Array.ConvertAll(Screen.AllScreens, s => s.Bounds))) continue;
-                _drop.Present(target, screen == null ? "Основной ПК" : screen.Device.Caption,zone,screen==null?0:screen.Device.Layout.Destination);
+                var zone=DesktopDrop.Zone(segment,side);
+                if(!zone.Contains(p)) continue;
+                _drop.Present(target,screen==null?"Основной ПК":screen.Device.Caption,zone,screen==null?0:screen.Device.Layout.Destination);
                 return;
             }
             _drop.Dismiss();

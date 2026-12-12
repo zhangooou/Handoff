@@ -37,7 +37,7 @@ namespace LanHandoff
                 new Attachment {Name=part}.Validate();
                 string stem=part.Split('.')[0].TrimEnd().ToUpperInvariant();
                 if(stem=="CON" || stem=="PRN" || stem=="AUX" || stem=="NUL" || stem=="CONIN$" || stem=="CONOUT$" ||
-                    (stem.Length==4 && (stem.StartsWith("COM") || stem.StartsWith("LPT"))))
+                    (stem.Length==4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && "0123456789¹²³".IndexOf(stem[3])>=0))
                     throw new InvalidDataException("Зарезервированное имя Windows.");
             }
             Items.Add(new Item {Name=name,Length=length,Source=source});

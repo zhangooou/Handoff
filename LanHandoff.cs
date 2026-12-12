@@ -152,6 +152,7 @@ namespace LanHandoff
         private Rectangle _sourceBounds;
         private int _entryPosition;
         private int _sourceIndex;
+        private Rectangle _cachedBounds;
         private int _lastX;
         private int _lastY;
         private bool _cursorHidden;
@@ -190,6 +191,16 @@ namespace LanHandoff
             ActivateRemote(point,bounds,next);
         }
         private int _heldFunction;
+        private readonly bool[] _physical=new bool[256], _localDown=new bool[256];
+        public bool EditingShortcuts;
+        private Keys Modifiers()
+        {
+            Keys mods=Keys.None;
+            if(_physical[16] || _physical[160] || _physical[161]) mods|=Keys.Shift;
+            if(_physical[17] || _physical[162] || _physical[163]) mods|=Keys.Control;
+            if(_physical[18] || _physical[164] || _physical[165]) mods|=Keys.Alt;
+            return mods;
+        }
         private LinkedScreen _pendingSwitch;
         private DateTime _switchDeadline;
         private bool _paused;
@@ -200,6 +211,8 @@ namespace LanHandoff
         }
 
         public bool RemoteActive { get { return _remote; } }
+
+        public void DisplayChanged() { _cachedBounds=Rectangle.Empty; _edgeTimer.Stop(); _switchTimer.Stop(); DeactivateRemote(); }
 
         public void ReturnFrom(ControllerClient client, int position)
         {
@@ -255,8 +268,7 @@ namespace LanHandoff
         private void SwitchWhenReleased(object sender, EventArgs args)
         {
             if (DateTime.UtcNow > _switchDeadline) { _switchTimer.Stop(); return; }
-            if (_heldFunction != 0 || NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) ||
-                NativeMethods.IsKeyDown(NativeMethods.VK_MENU) || NativeMethods.IsKeyDown(16)) return;
+            if (_heldFunction != 0 || Modifiers()!=Keys.None) return;
             _switchTimer.Stop();
             LinkedScreen screen = _pendingSwitch;
             _pendingSwitch = null;
@@ -335,10 +347,11 @@ namespace LanHandoff
 
             if (!_remote)
             {
-                if (!_paused && !injected && message == NativeMethods.WM_MOUSEMOVE)
+                if (!EditingShortcuts && !_paused && !injected && message == NativeMethods.WM_MOUSEMOVE)
                 {
                     Point point = new Point(data.pt.X, data.pt.Y);
-                    Rectangle bounds = Screen.FromPoint(point).Bounds;
+                    if(!_cachedBounds.Contains(point)) _cachedBounds=Screen.FromPoint(point).Bounds;
+                    Rectangle bounds=_cachedBounds;
                     if(point.X>bounds.Left+1 && point.X<bounds.Right-2 && point.Y>bounds.Top+1 && point.Y<bounds.Bottom-2)
                     {
                         if(_edgeTimer.Enabled){_edgeTimer.Stop();_waiting=null;}
@@ -412,12 +425,23 @@ namespace LanHandoff
 
             // Finish the modifier releases on the same PC that received their key-down events.
             int key = (int)data.vkCode;
-            if (!injected && key == _heldFunction && key != 0)
+            if (!injected && key == _heldFunction && key>0 && key<_physical.Length)
             {
-                if (up) _heldFunction = 0;
+                if (up) { _heldFunction = 0; _physical[key]=_localDown[key]=false; }
                 return new IntPtr(1);
             }
-            Keys mods=Control.ModifierKeys;
+            if(!injected && key>=0 && key<_physical.Length && (down || up))
+            {
+                _physical[key]=down;
+                if(up && _localDown[key])
+                {
+                    _localDown[key]=false;
+                    return NativeMethods.CallNextHookEx(_keyboardHook,code,wParam,lParam);
+                }
+                if(down && !_remote) _localDown[key]=true;
+            }
+            if(EditingShortcuts && !_remote) return NativeMethods.CallNextHookEx(_keyboardHook,code,wParam,lParam);
+            Keys mods=Modifiers();
             if(!injected && down && EdgeGuard.Matches(Preferences.PauseKey,key,mods))
             {
                 _heldFunction=key;
@@ -448,7 +472,7 @@ namespace LanHandoff
             }
 
             if (_remote && down && data.vkCode == NativeMethods.VK_F12 &&
-                NativeMethods.IsKeyDown(NativeMethods.VK_CONTROL) && NativeMethods.IsKeyDown(NativeMethods.VK_MENU))
+                (mods & (Keys.Control|Keys.Alt))==(Keys.Control|Keys.Alt))
             {
                 _switchTimer.Stop();
                 DeactivateRemote();

@@ -37,6 +37,9 @@ namespace LanHandoff
                 TestUpdates();
                 Check(EdgeGuard.Matches((int)(Keys.Control|Keys.F2),113,Keys.Control) && !EdgeGuard.Matches(113,113,Keys.Control),"shortcut modifiers");
                 Check(!EdgeGuard.CanCross(new Rectangle(0,0,200,100),new Point(0,9),0,10),"guarded corner");
+                var magic=MainForm.MagicPacket("02:34:56:78:9a:bc");
+                Check(magic.Length==102 && magic[5]==255 && magic[6]==2 && magic[101]==188,"wake packet");
+                TestManifest();
                 TestPackets();
                 TestGeometry();
                 TestDisplayLayout();
@@ -159,6 +162,12 @@ namespace LanHandoff
                 Check((WireMessage)reader.ReadByte() == WireMessage.MouseMove && reader.ReadInt32() == 0 &&
                     reader.ReadInt32() == 8 && stream.Position == stream.Length, "move after key");
             }
+            queue.Add(new InputPacket {Type=WireMessage.FileBytes});
+            for(int i=0;i<8000;i++) queue.Add(new InputPacket {Type=WireMessage.MouseMove,A=1,B=-1});
+            queue.Add(new InputPacket {Type=WireMessage.ReleaseAll});
+            var burst=queue.Take(0);
+            Check(burst.Type==WireMessage.MouseMove && burst.A==8000 && burst.B==-8000,"high rate pointer burst");
+            Check(queue.Take(0).Type==WireMessage.ReleaseAll && queue.Take(0).Type==WireMessage.FileBytes,"input ahead of bulk data");
             queue.Close();
             queue.Add(new InputPacket { Type = WireMessage.Key });
             Check(queue.Take(0) == null, "closed queue");
@@ -350,6 +359,11 @@ namespace LanHandoff
                     store.AutoUpdate=true; store.Light=true; store.AccentIndex=3;
                     store.Games.Add(new GameProfile { Name = "sample.exe", Pause = false, Speed = 125 });
                     client.Paired.Options.Restore=true;
+                    client.Paired.Options.Keyboard=false;
+                    client.Paired.Options.Speed=145;
+                    store.Prefs.Delay=250;
+                    store.Prefs.Spaces["Дом"]="{}";
+                    store.Prefs.Events.Add("event");
                     client.Paired.Layout.Free=true;
                     client.Paired.Layout.X=-1234;
                     store.Remember(client.Paired);
@@ -366,6 +380,8 @@ namespace LanHandoff
                 Check(store.AutoUpdate && store.Light && store.AccentIndex==3, "palette persistence");
                 Check(GameProfile.Find(store.Games, "Sample.EXE").Speed == 125 && !store.Games[0].Pause, "game profile persisted");
                 Device device = store.Devices[0];
+                Check(!device.Options.Keyboard && device.Options.Speed==145 && store.Prefs.Delay==250 &&
+                    store.Prefs.Spaces.ContainsKey("Дом") && store.Prefs.Events.Count==1,"device and workspace persistence");
                 Check(device.Options.Restore && device.Layout.Free && device.Layout.X==-1234,"group restore");
                 Check(LocalDiscovery.Parse(ip, System.Text.Encoding.ASCII.GetBytes("LanHandoff/3 24800|"+device.Pin)).Pin==device.Pin,"address hint");
                 Check(device.Layout.Source == 1 && device.Layout.Destination == 2 &&
@@ -385,6 +401,8 @@ namespace LanHandoff
                     client.Enqueue(new InputPacket { Type = WireMessage.Identify, A = 0, B = 3 });
                     Check(SpinWait.SpinUntil(() => badge == 3, 2000), "identify display over TLS");
                 }
+                store.RevokeController();
+                Check(!new DeviceStore(root).HasController && new DeviceStore(root).Devices.Count==1,"independent revoke");
                 store.Forget();
                 Check(!new DeviceStore(root).HasController && !store.Verify(nonce, DeviceStore.Proof(device.Secret, nonce)), "revoke trust");
             }
@@ -430,6 +448,11 @@ namespace LanHandoff
                     TestTransfer(client.Transfers, server.Transfers);
                     TestTransfer(server.Transfers, client.Transfers);
                     TestFiles(client.Transfers.Files,server.Transfers.Files);
+                    server.Access.Clipboard=false;
+                    sent.Reset();
+                    client.SendClipboardText("Привет");
+                    Check(!sent.Wait(200),"receiving ACL");
+                    TestDenied(client.Transfers,server.Transfers);
                     client.Dispose();
                     Check(SpinWait.SpinUntil(() => server.PairingCode != null, 3000), "fresh pairing window");
                 }
@@ -441,6 +464,44 @@ namespace LanHandoff
                     Check(lost.Wait(3000) && !next.IsConnected, "disconnect callback");
                 }
             }
+        }
+
+        private static void TestDenied(Transfers sender,Transfers receiver)
+        {
+            bool offered=false;
+            int accepted=0;
+            receiver.Offer=a=>{offered=true;receiver.Decide(a,false);};
+            sender.Finished=(a,ok)=>Interlocked.Exchange(ref accepted,ok?1:-1);
+            sender.Start(new Attachment {Format=1,Name="rtf",Size=8,Data=new byte[8]});
+            Check(SpinWait.SpinUntil(()=>accepted==-1,3000) && !offered,"deny rich clipboard before offer");
+            receiver.Access.Files=false;
+            receiver.Files.Offer=j=>{offered=true;receiver.Files.Cancel();};
+            sender.Files.Finished=(j,ok,msg)=>Interlocked.Exchange(ref accepted,ok?1:-1);
+            accepted=0;
+            sender.Files.Start(FileJob.Create(new[]{Application.ExecutablePath}));
+            Check(SpinWait.SpinUntil(()=>accepted==-1,3000) && !offered,"deny file transfer before offer");
+        }
+
+        private static void TestManifest()
+        {
+            foreach(var bad in new[] { @"..\escape", @"C:\file", @"\\network\share", @"dir\foo:bar", @"dir\CON.txt", "a/../b", @"parent\..\file" })
+            {
+                using(var ms=new MemoryStream())
+                {
+                    var w=new BinaryWriter(ms);
+                    w.Write(-1);w.Write(0);w.Write(0);w.Write(1);
+                    var name=System.Text.Encoding.UTF8.GetBytes(bad);
+                    w.Write(name.Length);w.Write(name);w.Write(0L);ms.Position=0;
+                    bool blocked=false;
+                    try{FileJob.Read(Guid.NewGuid(),new BinaryReader(ms));}
+                    catch(InvalidDataException){blocked=true;}
+                    Check(blocked,"unsafe path rejected");
+                }
+            }
+            var q=new LinkQuality();
+            long hz=System.Diagnostics.Stopwatch.Frequency;
+            for(int i=1;i<=75;i++) q.Record(i*hz,i*hz+hz/100);
+            Check(q.Samples().Length==60,"latency history bound");
         }
 
         private static void TestFiles(FilePipe source,FilePipe sink)

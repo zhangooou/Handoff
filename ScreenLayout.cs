@@ -118,6 +118,16 @@ namespace LanHandoff
             var peer=Current;
             var p=Plan;
             _map.BeginMotion();
+            if(peer!=null && p.Free && !snap.HasValue && side==peer.Side && offset!=0 && offset!=p.Offset)
+            {
+                var boxes=_screens.Boxes(LocalSize(p),p.Source);
+                int index=_screens.Index(peer)+1;
+                var moved=boxes[index];
+                bool vertical=(int)side<2;
+                int delta=(int)Math.Round((offset-p.Offset)*(vertical?boxes[0].Height:boxes[0].Width)/1000.0);
+                moved.Offset(vertical?0:delta,vertical?delta:0);
+                snap=Topology.Snap(moved,boxes,index,0);
+            }
             if (peer!=null) _screens.Move(peer,side);
             _draftSide=side;
             p.Free=false;

@@ -88,8 +88,8 @@ namespace LanHandoff
                     // Keep legacy edge assignments reachable when displays are taller/wider than home.
                     if(!plan.Free && Count>1)
                     {
-                        if((int)peer.Side<2 && r.Height>home.Height) { r.Width=(int)((long)r.Width*home.Height/r.Height); r.Height=home.Height; r.Y=0; }
-                        if((int)peer.Side>=2 && r.Width>home.Width) { r.Height=(int)((long)r.Height*home.Width/r.Width); r.Width=home.Width; r.X=0; }
+                        if((int)peer.Side<2 && r.Height>home.Height) { r.Width=Math.Max(1,(int)((long)r.Width*home.Height/r.Height)); r.Height=home.Height; r.Y=0; }
+                        if((int)peer.Side>=2 && r.Width>home.Width) { r.Height=Math.Max(1,(int)((long)r.Height*home.Width/r.Width)); r.Width=home.Width; r.X=0; }
                         if(peer.Side==PeerPlacement.Left) r.X=-r.Width;
                         if(peer.Side==PeerPlacement.Above) r.Y=-r.Height;
                     }
