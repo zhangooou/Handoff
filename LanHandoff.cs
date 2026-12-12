@@ -574,6 +574,7 @@ namespace LanHandoff
                 if (_controller != client || !client.IsConnected) return;
                 Device connected = client.Paired ?? saved ?? new Device { Host = parsed.ToString(), Port = (int)_portBox.Value };
                 connected.Layout = _draft.Copy();
+                connected.Options.Number=2;
                 _screens.Add(new LinkedScreen(client, connected, SelectedPlacement()));
                 _map.Invalidate();
                 _hooks = new InputHookManager(_screens, SetStatus);

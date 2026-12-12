@@ -93,6 +93,7 @@ namespace LanHandoff
             var speed=Caption(box,"",10,Muted);
             speed.SetBounds(20,131,540,34);
             var jobs=new List<FilePipe>();
+            var visible=new List<FileJob>();
             Func<FilePipe> selected=()=>list.SelectedIndex>=0 && list.SelectedIndex<jobs.Count?jobs[list.SelectedIndex]:null;
             var pause=Command(box,"Пауза",null,delegate {var p=selected(); if(p!=null) p.Toggle();});
             pause.SetBounds(20,207,145,40);
@@ -105,9 +106,10 @@ namespace LanHandoff
                 var previous=selected();
                 var active=new List<FilePipe>();
                 foreach(var transfer in AllTransfers()) if(transfer!=null && transfer.Files.Active!=null) active.Add(transfer.Files);
-                if(!System.Linq.Enumerable.SequenceEqual(active,jobs) || list.Items.Count==0)
+                var now=active.ConvertAll(p=>p.Active);
+                if(!System.Linq.Enumerable.SequenceEqual(now,visible))
                 {
-                    list.Items.Clear(); jobs=active;
+                    list.Items.Clear(); jobs=active; visible=now;
                     foreach(var p in jobs)
                     {
                         var job=p.Active;

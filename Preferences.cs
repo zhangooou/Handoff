@@ -7,7 +7,7 @@ namespace LanHandoff
     {
         public string Name="", Mac="", Wallpaper="";
         public bool Restore;
-        public int Speed=100;
+        public int Speed=100, Number;
         public bool Mouse=true, Keyboard=true, Clipboard=true, Files=true;
     }
 

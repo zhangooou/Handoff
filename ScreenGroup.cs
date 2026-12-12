@@ -48,8 +48,10 @@ namespace LanHandoff
             if (index < 0 || index >= 4 || Contains(screen.Device) || Find(screen.Client) != null)
                 throw new InvalidOperationException("ПК уже добавлен или достигнут лимит подключений.");
             screen.Device.Side = screen.Side;
-            screen.Number = 2;
-            while (Array.Exists(_slots, item => item != null && item.Number == screen.Number)) screen.Number++;
+            int preferred=screen.Device.Options.Number;
+            screen.Number=preferred>=2 && preferred<=5 && ByNumber(preferred)==null?preferred:2;
+            while(ByNumber(screen.Number)!=null) screen.Number++;
+            screen.Device.Options.Number=screen.Number;
             _slots[index] = screen;
             Count++;
         }
@@ -98,7 +100,7 @@ namespace LanHandoff
             _draft = screen.Device.Layout.Copy();
             _draftSide = screen.Side;
             _map.Invalidate();
-            SetStatus("Выбран " + screen.Device.Host + ". Буфер выключен.", false);
+            SetStatus("Выбран " + screen.Device.Caption + ". Буфер выключен.", false);
         }
 
         private void RemoveScreen(ControllerClient client, string reason, bool error)
@@ -168,7 +170,7 @@ namespace LanHandoff
                 if(first) { _controllerMode.Enabled=false; SelectScreen(_screens.Find(client)); _connectButton.Text="Отключить"; }
                 LogEvent((restoreHost==null?"Подключён · ":"Восстановлен · ")+d.Caption);
                 _map.Invalidate();
-                SetStatus("Подключён " + d.Host + " · " + Directions[(int)side], false);
+                SetStatus("Подключён " + d.Caption + " · " + Directions[(int)side], false);
                 _store.Save();
             }
             catch (Exception ex)

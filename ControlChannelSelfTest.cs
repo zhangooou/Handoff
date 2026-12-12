@@ -124,6 +124,9 @@ namespace LanHandoff
                 Check(group.ByNumber(number) == left && group.ByNumber(1) == null, "hotkey follows screen after swap");
                 group.Move(left, PeerPlacement.Left);
                 group.Remove(clients[0]);
+                group.Remove(upper.Client);
+                group.Add(upper);
+                Check(upper.Number==4 && group.ByNumber(4)==upper,"saved shortcut survives out-of-order reconnect");
                 Check(group.Count == 3 && group.Crossing(bounds, points[0], 500, 400) == null, "free edge");
                 group[2].Client.SendClipboardText("2");
                 Check(SpinWait.SpinUntil(() => deliveries[2] == 2, 3000), "other screens still live");

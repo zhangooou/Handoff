@@ -11,7 +11,7 @@ namespace LanHandoff
     public sealed class SavedScreen
     {
         public string Pin;
-        public int Source,Destination,Offset,Side,Scale,X,Y,Speed;
+        public int Source,Destination,Offset,Side,Scale,X,Y,Speed,Number;
         public bool Free,Restore;
     }
 
@@ -49,7 +49,7 @@ namespace LanHandoff
                     {
                         var l=d.Layout;
                         group.Screens.Add(new SavedScreen {Pin=d.Pin,Source=l.Source,Destination=l.Destination,Offset=l.Offset,
-                            Scale=l.Scale,X=l.X,Y=l.Y,Side=(int)d.Side,Free=l.Free,Speed=d.Options.Speed,Restore=d.Options.Restore});
+                            Scale=l.Scale,X=l.X,Y=l.Y,Side=(int)d.Side,Free=l.Free,Number=d.Options.Number,Speed=d.Options.Speed,Restore=d.Options.Restore});
                     }
                     profiles[name]=json.Serialize(group); SavePreferences(); f.Close();
                 }).SetBounds(22,206,155,42);
@@ -68,11 +68,25 @@ namespace LanHandoff
                     {
                         var d=_store.Devices.Find(x=>x.Pin==item.Pin);
                         if(d==null) continue;
-                        d.Options.Speed=item.Speed; d.Options.Restore=item.Restore;
+                        d.Options.Number=item.Number; d.Options.Speed=item.Speed; d.Options.Restore=item.Restore;
                         d.Side=(PeerPlacement)item.Side;
                         d.Layout=new Placement {Source=item.Source,Destination=item.Destination,Scale=item.Scale,
                             Offset=item.Offset,X=item.X,Y=item.Y,Free=item.Free};
                         for(int i=0;i<4;i++) if(_screens[i]!=null && _screens[i].Device==d) _screens.Move(_screens[i],d.Side);
+                    }
+                    var used=new HashSet<int>();
+                    for(int i=0;i<4;i++)
+                    {
+                        var peer=_screens[i]; if(peer==null) continue;
+                        int desired=peer.Device.Options.Number;
+                        peer.Number=desired>=2 && desired<=5 && used.Add(desired)?desired:0;
+                    }
+                    for(int i=0;i<4;i++)
+                    {
+                        var peer=_screens[i]; if(peer==null || peer.Number!=0) continue;
+                        int next=2;
+                        while(!used.Add(next)) next++;
+                        peer.Device.Options.Number=peer.Number=next;
                     }
                     _map.Invalidate(); _retry=_store.Automatic;
                     SavePreferences(); f.Close();

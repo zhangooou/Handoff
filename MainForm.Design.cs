@@ -180,7 +180,8 @@ namespace LanHandoff
         private void PaintHeader(object sender,PaintEventArgs e)
         {
             var g=e.Graphics;
-            using(var border=new Pen(Line)) g.DrawLine(border,0,Px(74),_page.Width,Px(74));
+            int bottom=_share==null?Px(74):_share.Bottom+Px(16);
+            using(var border=new Pen(Line)) g.DrawLine(border,0,bottom,_page.Width,bottom);
         }
 
         private int Px(int value) { return (int)Math.Round(value*_unit); }
