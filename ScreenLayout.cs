@@ -63,6 +63,7 @@ namespace LanHandoff
 
         private sealed class MonitorLayout : Control
         {
+            public ScreenGroup Group;
             public PeerPlacement Side;
             public Action<PeerPlacement> Choose;
             private bool _drag;
@@ -136,20 +137,22 @@ namespace LanHandoff
                     for (int i = -1; i < 4; i++)
                     {
                         bool local = i == -1, selected = (int)current == i;
+                        LinkedScreen linked = local ? null : Group[i];
+                        bool occupied = linked != null;
                         int cx = x + (i == 0 ? dx : i == 1 ? -dx : 0);
                         int cy = y + (i == 2 ? -dy : i == 3 ? dy : 0);
                         Rectangle frame = new Rectangle(cx - w / 2, cy - h / 2, w, h);
-                        using (Brush fill = new SolidBrush(local ? Ink : selected ? Accent : Color.White))
+                        using (Brush fill = new SolidBrush(local ? Ink : selected ? Accent : occupied ? LiveInk : Color.White))
                         using (Pen outline = new Pen(local ? Ink : selected ? Accent : Color.FromArgb(193,203,229), 1.5f))
                         {
-                            if (!selected && !local) outline.DashStyle = DashStyle.Dash;
+                            if (!selected && !local && !occupied) outline.DashStyle = DashStyle.Dash;
                             g.FillRectangle(fill, frame);
                             g.DrawRectangle(outline, frame);
-                            if (local || selected) g.FillRectangle(fill, cx - w/7, frame.Bottom, w*2/7, Math.Max(2, (int)(3*k)));
+                            if (local || selected || occupied) g.FillRectangle(fill, cx - w/7, frame.Bottom, w*2/7, Math.Max(2, (int)(3*k)));
                         }
-                        string caption = local ? "Этот ПК" : selected ? "Второй ПК" : new[] { "→", "←", "↑", "↓" }[i];
-                        TextRenderer.DrawText(g, caption, font, frame, local || selected ? Color.White : Muted,
-                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                        string caption = local ? "Этот ПК" : occupied ? linked.Device.Host : selected ? "Второй ПК" : new[] { "→", "←", "↑", "↓" }[i];
+                        TextRenderer.DrawText(g, caption, font, frame, local || selected || occupied ? Color.White : Muted,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
                     }
                 }
             }

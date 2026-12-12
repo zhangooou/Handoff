@@ -105,7 +105,7 @@ namespace LanHandoff
             copy.Padding = new Padding(68, 9, 20, 8);
             Heights(copy, 40, 25);
             copy.Controls.Add(Copy("LanHandoff", 23f, Color.White, true));
-            copy.Controls.Add(Copy("Общее управление в локальной сети", 10f, Color.FromArgb(218, 228, 255)));
+            copy.Controls.Add(Copy("До четырёх удалённых ПК  ·  Версия 2.0", 10f, Color.FromArgb(218, 228, 255)));
             _fullscreenButton = new FullscreenButton();
             _fullscreenButton.Click += delegate { ToggleFullscreen(); };
             hero.Controls.Add(copy);
@@ -148,7 +148,7 @@ namespace LanHandoff
             fields.Controls.Add(Field("TCP-ПОРТ", EntrySurface(_portBox), 0), 2, 0);
             view.Controls.Add(fields, 0, 3);
 
-            view.Controls.Add(Copy("Перетащите второй экран или выберите сторону", 10f, Ink, true), 0, 5);
+            view.Controls.Add(Copy("Расположение экранов", 10f, Ink, true), 0, 5);
             TableLayoutPanel placement = Grid(25, 25, 25, 25);
             string[] directions = { "→ Справа", "← Слева", "↑ Сверху", "↓ Снизу" };
             // The four choices follow PeerPlacement's enum order.
@@ -161,7 +161,7 @@ namespace LanHandoff
                 _placementButtons[i] = direction;
                 placement.Controls.Add(direction, i, 0);
             }
-            _map = new MonitorLayout { Choose = side => _placementButtons[(int)side].Checked = true };
+            _map = new MonitorLayout { Group = _screens, Choose = side => _placementButtons[(int)side].Checked = true };
             view.Controls.Add(_map, 0, 6);
             view.Controls.Add(placement, 0, 7);
             _placementHint = Copy(string.Empty, 9f, Muted);
@@ -423,7 +423,16 @@ namespace LanHandoff
             _clipboardHint.Text = !_clipboardCheck.Checked ? "Только новый текст · до 512 КБ" :
                 clipboard == null ? "Ожидание подключения" :
                 clipboard.Enabled ? "Обмен включён · до 512 КБ" : "Включите на обоих ПК";
-            _find.Enabled = _find.Text != "Ищем…" && !_connecting && _server == null && _controller == null;
+            if (_find.Text != "Ищем…") _find.Text = controllerLive ? "Экраны" : "Найти ПК";
+            _find.Enabled = _find.Text != "Ищем…" && !_connecting && _server == null && _joining == null;
+            if (_screens.Count > 1)
+            {
+                _stateLabel.Text = "●  На связи · " + _screens.Count;
+                _connectButton.Text = "Отключить все";
+                _placementHint.Text = "Буфер и файлы · " + _ipBox.Text + "    Выбор ПК — в меню «Экраны».";
+            }
+            else if (controllerLive) _connectButton.Text = "Отключить";
+            if (_screens.Count <= 1 && _placementHint.Text.StartsWith("Буфер и файлы")) UpdatePlacementHint();
             _remember.Enabled = _store != null && !_connecting && _server == null && _controller == null;
             _options.Enabled = _store != null && !_connecting;
             string code = listenerOn ? _server.PairingCode : null;

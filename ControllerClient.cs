@@ -94,7 +94,8 @@ namespace LanHandoff
                         Paired = new Device { Host = host, Port = port, Pin = fingerprint, Secret = secret };
                     }
                     _channel = new SessionChannel(_client);
-                    Task.Run(delegate { Receive(ssl, reader, writer); });
+                    Task.Factory.StartNew(delegate { Receive(ssl, reader, writer); }, CancellationToken.None,
+                        TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
                 catch
                 {

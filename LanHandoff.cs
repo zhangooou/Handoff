@@ -134,9 +134,10 @@ namespace LanHandoff
 
     internal sealed class InputHookManager : IDisposable
     {
-        private readonly ControllerClient _client;
+        private ControllerClient _client;
+        private readonly ScreenGroup _screens;
         private readonly Action<string, bool> _status;
-        private readonly PeerPlacement _placement;
+        private PeerPlacement _placement;
         private NativeMethods.HookProc _mouseProc;
         private NativeMethods.HookProc _keyboardProc;
         private IntPtr _mouseHook;
@@ -158,10 +159,14 @@ namespace LanHandoff
 
         public bool RemoteActive { get { return _remote; } }
 
-        public InputHookManager(ControllerClient client, PeerPlacement placement, Action<string, bool> status)
+        public void ReturnFrom(ControllerClient client, int position)
         {
-            _client = client;
-            _placement = placement;
+            if (client == _client) DeactivateRemote(position);
+        }
+
+        public InputHookManager(ScreenGroup screens, Action<string, bool> status)
+        {
+            _screens = screens;
             _status = status;
             _mouseProc = MouseCallback;
             _keyboardProc = KeyboardCallback;
@@ -196,7 +201,7 @@ namespace LanHandoff
                 NativeMethods.ShowCursor(false);
                 _cursorHidden = true;
             }
-            Report("Управление передано на второй ПК. Возврат: противоположный край или Ctrl+Alt+F12.", false);
+            Report("Возврат через противоположный край или Ctrl+Alt+F12.", false);
         }
 
         private bool IsOuterEdge(Rectangle bounds, Point point)
@@ -232,19 +237,21 @@ namespace LanHandoff
 
             if (!_remote)
             {
-                if (!_paused && !injected && message == NativeMethods.WM_MOUSEMOVE && _client.IsConnected)
+                if (!_paused && !injected && message == NativeMethods.WM_MOUSEMOVE)
                 {
                     Point point = new Point(data.pt.X, data.pt.Y);
                     Rectangle bounds = Screen.FromPoint(point).Bounds;
-                    bool crossing =
-                        (_placement == PeerPlacement.Right && point.X >= bounds.Right - 2 && point.X >= _lastX) ||
-                        (_placement == PeerPlacement.Left && point.X <= bounds.Left + 1 && point.X <= _lastX) ||
-                        (_placement == PeerPlacement.Above && point.Y <= bounds.Top + 1 && point.Y <= _lastY) ||
-                        (_placement == PeerPlacement.Below && point.Y >= bounds.Bottom - 2 && point.Y >= _lastY);
-                    if (crossing && IsOuterEdge(bounds, point))
+                    LinkedScreen next = _screens.Crossing(bounds, point, _lastX, _lastY);
+                    if (next != null && next.Client.IsConnected &&
+                        (Control.MouseButtons & (MouseButtons.Left | MouseButtons.Right | MouseButtons.Middle)) == 0)
                     {
-                        ActivateRemote(point, bounds);
-                        return new IntPtr(1);
+                        _placement = next.Side;
+                        _client = next.Client;
+                        if (IsOuterEdge(bounds, point))
+                        {
+                            ActivateRemote(point, bounds);
+                            return new IntPtr(1);
+                        }
                     }
                     _lastX = point.X;
                     _lastY = point.Y;
@@ -380,25 +387,16 @@ namespace LanHandoff
             _connecting = true;
             _connectButton.Enabled = _controllerMode.Enabled = _targetMode.Enabled = false;
             SetStatus("Подключение. Сверьте отпечатки на обоих ПК.", false);
-            ControllerClient client = null;
-            client = new ControllerClient(
-                position => Post(delegate
-                {
-                    if (_controller == client && _hooks != null) _hooks.DeactivateRemote(position);
-                }),
-                text => ReceiveClipboardText(client.Clipboard, text),
-                reason => Post(delegate
-                {
-                    if (_controller != client) return;
-                    StopController();
-                    SetStatus(reason, true);
-                }));
+            ControllerClient client = NewController();
             _controller = client;
             try
             {
                 await client.ConnectAsync(parsed.ToString(), (int)_portBox.Value, code, ConfirmFingerprint, _remember.Checked, saved);
                 if (_controller != client || !client.IsConnected) return;
-                _hooks = new InputHookManager(client, SelectedPlacement(), SetStatus);
+                Device connected = client.Paired ?? saved ?? new Device { Host = parsed.ToString(), Port = (int)_portBox.Value };
+                _screens.Add(new LinkedScreen(client, connected, SelectedPlacement()));
+                _map.Invalidate();
+                _hooks = new InputHookManager(_screens, SetStatus);
                 _hooks.Start();
                 RefreshGuard();
                 _activeDevice = client.Paired ?? saved;
@@ -498,6 +496,7 @@ namespace LanHandoff
         {
             if (_hooks != null) _hooks.Dispose();
             _hooks = null;
+            CloseGroup();
             if (_controller != null) _controller.Dispose();
             _controller = null;
             _activeDevice = null;

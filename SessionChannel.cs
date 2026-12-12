@@ -32,7 +32,8 @@ namespace LanHandoff
 
         public void Run(BinaryReader reader, BinaryWriter writer, Action<WireMessage, BinaryReader> receive)
         {
-            Task sender = Task.Run(delegate { WriteLoop(writer); });
+            Task sender = Task.Factory.StartNew(delegate { WriteLoop(writer); }, CancellationToken.None,
+                        TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try
             {
                 while (IsOpen)

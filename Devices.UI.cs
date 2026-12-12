@@ -32,7 +32,7 @@ namespace LanHandoff
         {
             FlowLayoutPanel bar = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             _find = ToolButton("Найти ПК", 100);
-            _find.Click += delegate { ShowDevices(); };
+            _find.Click += delegate { if (_screens.Count > 0) ScreenMenu(); else ShowDevices(); };
             _options = ToolButton("Настройки", 112);
             _options.Click += delegate { SettingsDialog(); };
             _remember = new CheckBox { Text = "Запомнить пару", AutoSize = true,

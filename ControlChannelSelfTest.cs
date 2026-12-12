@@ -27,6 +27,7 @@ namespace LanHandoff
                 if (!localOnly)
                 {
                     TestTrust();
+                    TestGroup();
                     TestExchange();
                     TestSilentPeer();
                 }
@@ -38,6 +39,55 @@ namespace LanHandoff
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
                 return false;
+            }
+        }
+
+        private static void TestGroup()
+        {
+            var group = new ScreenGroup();
+            var servers = new TargetServer[4];
+            var clients = new ControllerClient[4];
+            var deliveries = new int[4];
+            var points = new[] { new Point(999, 400), new Point(0, 400), new Point(500, 0), new Point(500, 799) };
+            Rectangle bounds = new Rectangle(0, 0, 1000, 800);
+            try
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    int index = i;
+                    TargetServer server = servers[i] = new TargetServer(delegate { }, text =>
+                        Interlocked.Add(ref deliveries[index], text == index.ToString() ? 1 : 100));
+                    int port = server.Start(0, true);
+                    var client = clients[i] = new ControllerClient(delegate { }, delegate { }, delegate { });
+                    client.ConnectAsync("127.0.0.1", port, server.PairingCode, fp => fp == server.Fingerprint).GetAwaiter().GetResult();
+                    var screen = new LinkedScreen(client, new Device { Host = "127.0.0.1", Port = port }, (PeerPlacement)i);
+                    group.Add(screen);
+                    Check(group.Crossing(bounds, points[i], 500, 400) == screen, "route " + i);
+                    client.Clipboard.SetLocal(true);
+                    server.Clipboard.SetLocal(true);
+                }
+                Check(group.Count == 4 && group.Crossing(bounds, new Point(501, 400), 500, 400) == null, "four independent edges");
+                bool conflict = false;
+                try { group.Add(group[0]); } catch (InvalidOperationException) { conflict = true; }
+                Check(conflict && group.Count == 4, "occupied edge");
+                for (int i = 0; i < 4; i++)
+                {
+                    ControllerClient client = group.Crossing(bounds, points[i], 500, 400).Client;
+                    Check(SpinWait.SpinUntil(() => client.Clipboard != null && client.Clipboard.Enabled, 3000), "group ready");
+                    client.SendClipboardText(i.ToString());
+                }
+                Check(SpinWait.SpinUntil(() => Array.TrueForAll(deliveries, n => n == 1), 3000), "isolated channels");
+                servers[0].Stop();
+                Check(SpinWait.SpinUntil(() => !clients[0].IsConnected, 3000), "remove one screen");
+                group.Remove(clients[0]);
+                Check(group.Count == 3 && group.Crossing(bounds, points[0], 500, 400) == null, "free edge");
+                group[2].Client.SendClipboardText("2");
+                Check(SpinWait.SpinUntil(() => deliveries[2] == 2, 3000), "other screens still live");
+            }
+            finally
+            {
+                foreach (var c in clients) if (c != null) c.Dispose();
+                foreach (var s in servers) if (s != null) s.Dispose();
             }
         }
 

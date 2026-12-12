@@ -90,7 +90,8 @@ namespace LanHandoff
                         }
                         _pending.Add(client);
                     }
-                    Task.Run(delegate { HandleConnection(client); });
+                    Task.Factory.StartNew(delegate { HandleConnection(client); }, CancellationToken.None,
+                        TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 }
             }
             catch (Exception ex)
