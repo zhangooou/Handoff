@@ -19,7 +19,7 @@ namespace LanHandoff
     }
 
     // Owned by the UI thread, which also runs the two input callbacks.
-    internal sealed class ScreenGroup
+    internal sealed partial class ScreenGroup
     {
         private readonly LinkedScreen[] _slots = new LinkedScreen[4];
         public int Count { get; private set; }
@@ -44,8 +44,10 @@ namespace LanHandoff
         public void Add(LinkedScreen screen)
         {
             int index = (int)screen.Side;
-            if (index < 0 || index >= 4 || _slots[index] != null || Contains(screen.Device) || Find(screen.Client) != null)
-                throw new InvalidOperationException("Этот ПК или край уже занят.");
+            if (index>=0 && index<4 && _slots[index]!=null) index=Array.IndexOf(_slots,null);
+            if (index < 0 || index >= 4 || Contains(screen.Device) || Find(screen.Client) != null)
+                throw new InvalidOperationException("ПК уже добавлен или достигнут лимит подключений.");
+            screen.Device.Side = screen.Side;
             screen.Number = 2;
             while (Array.Exists(_slots, item => item != null && item.Number == screen.Number)) screen.Number++;
             _slots[index] = screen;
@@ -54,34 +56,17 @@ namespace LanHandoff
 
         public void Move(LinkedScreen screen, PeerPlacement side)
         {
-            if (screen.Side == side || Find(screen.Client) != screen) return;
-            LinkedScreen other = _slots[(int)side];
-            _slots[(int)screen.Side] = other;
-            if (other != null)
-            {
-                other.Device.Side = other.Side = screen.Side;
-                other.Device.Layout.Offset = 0;
-            }
-            _slots[(int)side] = screen;
-            screen.Device.Side = screen.Side = side;
+            if (Find(screen.Client) == screen) screen.Device.Side = screen.Side = side;
         }
 
         public void Remove(ControllerClient client)
         {
             LinkedScreen screen = Find(client);
             if (screen == null) return;
-            _slots[(int)screen.Side] = null;
+            _slots[Index(screen)] = null;
             Count--;
         }
 
-        public LinkedScreen Crossing(Rectangle bounds, Point p, int lastX, int lastY)
-        {
-            if (p.X >= bounds.Right - 2 && p.X > lastX && _slots[0] != null) return _slots[0];
-            if (p.X <= bounds.Left + 1 && p.X < lastX && _slots[1] != null) return _slots[1];
-            if (p.Y <= bounds.Top + 1 && p.Y < lastY && _slots[2] != null) return _slots[2];
-            if (p.Y >= bounds.Bottom - 2 && p.Y > lastY && _slots[3] != null) return _slots[3];
-            return null;
-        }
     }
 
     internal sealed partial class MainForm
@@ -152,7 +137,7 @@ namespace LanHandoff
 
         private async void JoinScreen(Device d, PeerPlacement side)
         {
-            if (_joining != null || _hooks == null || _screens.Contains(d) || _screens[(int)side] != null) return;
+            if (_joining != null || _hooks == null || _screens.Contains(d) || _screens.Count>=4) return;
             ControllerClient client = NewController();
             _joining = client;
             SetStatus("Подключение " + d.Host + "…", false);
@@ -185,7 +170,7 @@ namespace LanHandoff
             {
                 LinkedScreen screen = _screens[i];
                 if (screen == null) continue;
-                var row = new ToolStripMenuItem(Directions[i] + "  ·  " + screen.Device + "  ·  " + screen.Client.Quality) { Checked = screen.Client == _controller };
+                var row = new ToolStripMenuItem(Directions[(int)screen.Side] + "  ·  " + screen.Device + "  ·  " + screen.Client.Quality) { Checked = screen.Client == _controller };
                 if (screen.Client != _controller)
                     row.DropDownItems.Add("Выбрать для буфера и файлов", null, delegate { SelectScreen(screen); });
                 row.DropDownItems.Add("Отключить этот ПК", null, delegate
@@ -205,14 +190,13 @@ namespace LanHandoff
                     var add = new ToolStripMenuItem("Добавить  ·  " + d);
                     for (int i = 0; i < 4; i++)
                     {
-                        if (_screens[i] != null) continue;
                         PeerPlacement side = (PeerPlacement)i;
                         add.DropDownItems.Add(Directions[i], null, delegate { JoinScreen(d, side); });
                     }
                     menu.Items.Add(add);
                     any = true;
                 }
-            if (!any) menu.Items.Add(_screens.Count == 4 ? "Все края заняты" : "Сначала сохраните ещё одну пару").Enabled = false;
+            if (!any) menu.Items.Add(_screens.Count == 4 ? "Подключено четыре ПК" : "Сначала сохраните ещё одну пару").Enabled = false;
             menu.Closed += delegate { menu.Dispose(); };
             menu.Show(_find, 0, _find.Height);
         }

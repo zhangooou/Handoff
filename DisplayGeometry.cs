@@ -7,6 +7,8 @@ namespace LanHandoff
 {
     internal sealed class Placement
     {
+        public bool Free;
+        public int X, Y;
         public int Source, Destination, Offset;
         public int Scale = 100;
         public Placement Copy() { return (Placement)MemberwiseClone(); }

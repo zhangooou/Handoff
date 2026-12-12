@@ -46,7 +46,7 @@ namespace LanHandoff
             }
         }
         private volatile bool _running;
-        private int _returnEdge, _first, _last;
+        private int _first, _last, _lastProbe;
         private Rectangle _entryBounds;
         public Action<int, int> Identify;
         private bool _remote;
@@ -223,7 +223,7 @@ namespace LanHandoff
                     Rectangle[] monitors = Placement.Monitors();
                     _entryBounds = monitors[Placement.Index(target, monitors.Length)];
                     Point entry = ScreenEdge.Entry(_entryBounds, edge, position);
-                    _returnEdge = edge;
+                    _lastProbe = Environment.TickCount-50;
                     _remote = true;
                     NativeMethods.SetCursorPos(entry.X, entry.Y);
                     break;
@@ -271,17 +271,13 @@ namespace LanHandoff
             Point cursor = new Point(point.X, point.Y);
             Rectangle area = Screen.FromPoint(cursor).Bounds;
             int x = point.X + dx, y = point.Y + dy;
-            int position = ScreenEdge.Position(area, _returnEdge, new Point(x, y));
-            if (area == _entryBounds && position >= _first && position <= _last && area.Contains(cursor) && (
-                (_returnEdge == 0 && dx < 0 && x <= area.Left) ||
-                (_returnEdge == 1 && dx > 0 && x >= area.Right - 1) ||
-                (_returnEdge == 2 && dy < 0 && y <= area.Top) ||
-                (_returnEdge == 3 && dy > 0 && y >= area.Bottom - 1)))
+            int edge=dx<0 && x<=area.Left?0:dx>0 && x>=area.Right-1?1:dy<0 && y<=area.Top?2:dy>0 && y>=area.Bottom-1?3:-1;
+            if(edge>=0 && area==_entryBounds && unchecked(Environment.TickCount-_lastProbe)>=25 &&
+                ScreenEdge.IsExterior(area,edge,cursor,Placement.Monitors()))
             {
-                ReleaseAllKeys();
-                _channel.Send(new InputPacket { Type = WireMessage.ReturnControl,
-                    A = position });
-                return;
+                _lastProbe=Environment.TickCount;
+                _channel.Send(new InputPacket { Type=WireMessage.ReturnControl,
+                    A=(edge<<16)|ScreenEdge.Position(area,edge,new Point(x,y)) });
             }
             Rectangle desktop = SystemInformation.VirtualScreen;
             NativeMethods.SetCursorPos(Math.Max(desktop.Left, Math.Min(desktop.Right - 1, x)),

@@ -46,7 +46,7 @@ namespace LanHandoff
 
     internal enum WireMessage : byte
     {
-        Pair = 23, Resume = 24, Identify = 22, Pong = 25,
+        Pair = 26, Resume = 27, Identify = 22, Pong = 25,
         AuthResult = 2,
         MouseMove = 3,
         MouseButton = 4,
@@ -148,7 +148,7 @@ namespace LanHandoff
         private Point _anchor;
         private Rectangle _sourceBounds;
         private int _entryPosition;
-        private Joint _joint;
+        private int _sourceIndex;
         private int _lastX;
         private int _lastY;
         private bool _cursorHidden;
@@ -171,7 +171,29 @@ namespace LanHandoff
 
         public void ReturnFrom(ControllerClient client, int position)
         {
-            if (client == _client) DeactivateRemote(position);
+            if(client!=_client || !_remote) return;
+            var current=_screens.Find(client);
+            if(position<0 || current==null){ DeactivateRemote(); return; }
+            int edge=position>>16, mapped;
+            var boxes=_screens.Boxes(_sourceBounds.Size,_sourceIndex);
+            int id=Topology.Neighbor(boxes,_screens.Index(current)+1,edge,position&65535,out mapped);
+            if(id<0) return;
+            if(id==0)
+            {
+                _placement=SideFor(edge^1);
+                DeactivateRemote(mapped);
+                return;
+            }
+            var peer=_screens[id-1];
+            if(!peer.Client.IsConnected) return;
+            _client.Enqueue(new InputPacket {Type=WireMessage.ReleaseAll});
+            _client=peer.Client;
+            EnterScreen(peer,edge^1,mapped);
+        }
+
+        private static PeerPlacement SideFor(int edge)
+        {
+            return (PeerPlacement)(edge<2?edge^1:edge);
         }
 
         public InputHookManager(ScreenGroup screens, Action<string, bool> status)
@@ -214,26 +236,21 @@ namespace LanHandoff
             Rectangle source = screens[Placement.Index(plan.Source, screens.Length)];
             _placement = screen.Side;
             _client = screen.Client;
-            var remote = _client.Displays[Placement.Index(plan.Destination, _client.Displays.Length)];
-            Joint joint = plan.Seam(source.Size, remote, screen.Side);
-            Point point = ScreenEdge.Entry(source, ScreenEdge.Local(screen.Side), joint.Back((joint.First + joint.Last) / 2));
-            ActivateRemote(point, source, screen);
+            Point point = ScreenEdge.Entry(source, ScreenEdge.Local(screen.Side), 32768);
+            ActivateRemote(point, source, screen, true);
         }
 
-        private void ActivateRemote(Point point, Rectangle bounds, LinkedScreen screen)
+        private void ActivateRemote(Point point, Rectangle bounds, LinkedScreen screen, bool direct=false)
         {
             if (_remote || !_client.IsConnected) return;
             _sourceBounds = bounds;
             _anchor = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
             int edge = ScreenEdge.Local(_placement);
             _entryPosition = ScreenEdge.Position(bounds, edge, point);
-            Placement layout = screen.Device.Layout;
-            int display = Placement.Index(layout.Destination, _client.Displays.Length);
-            _joint = layout.Seam(bounds.Size, _client.Displays[display], _placement);
-            if (!_joint.Contains(_entryPosition)) return;
-            _client.Enqueue(new InputPacket { Type = WireMessage.SetReturnEdge, A = edge ^ 1,
-                B = _joint.Across(_entryPosition), Display = display, First = _joint.First, Last = _joint.Last });
-            _motion.Configure(bounds.Size, _client.Displays[display], MatchPointer, Speed);
+            _sourceIndex=screen.Device.Layout.Source;
+            int mapped=32768;
+            if(!direct && Topology.Neighbor(_screens.Boxes(bounds.Size,_sourceIndex),0,edge,_entryPosition,out mapped)!=_screens.Index(screen)+1) return;
+            EnterScreen(screen,edge^1,mapped);
             _remote = true;
             NativeMethods.SetCursorPos(_anchor.X, _anchor.Y);
             if (!_cursorHidden)
@@ -242,6 +259,13 @@ namespace LanHandoff
                 _cursorHidden = true;
             }
             Report("Возврат через противоположный край или Ctrl+Alt+F12.", false);
+        }
+
+        private void EnterScreen(LinkedScreen screen,int edge,int mapped)
+        {
+            int display=Placement.Index(screen.Device.Layout.Destination,_client.Displays.Length);
+            _client.Enqueue(new InputPacket { Type=WireMessage.SetReturnEdge,A=edge,B=mapped,Display=display,First=0,Last=65535 });
+            _motion.Configure(_sourceBounds.Size,_client.Displays[display],MatchPointer,Speed);
         }
 
         private bool IsOuterEdge(Rectangle bounds, Point point)
@@ -261,7 +285,7 @@ namespace LanHandoff
                 _cursorHidden = false;
             }
             Point entry = ScreenEdge.Entry(_sourceBounds, ScreenEdge.Local(_placement),
-                position < 0 ? _entryPosition : _joint.Back(position));
+                position < 0 ? _entryPosition : position);
             _lastX = entry.X;
             _lastY = entry.Y;
             NativeMethods.SetCursorPos(entry.X, entry.Y);
@@ -281,13 +305,18 @@ namespace LanHandoff
                 {
                     Point point = new Point(data.pt.X, data.pt.Y);
                     Rectangle bounds = Screen.FromPoint(point).Bounds;
-                    LinkedScreen next = _screens.Crossing(bounds, point, _lastX, _lastY);
+                    if(point.X>bounds.Left+1 && point.X<bounds.Right-2 && point.Y>bounds.Top+1 && point.Y<bounds.Bottom-2)
+                    {
+                        _lastX=point.X; _lastY=point.Y;
+                        return NativeMethods.CallNextHookEx(_mouseHook,code,wParam,lParam);
+                    }
+                    Rectangle[] sources = Placement.Monitors();
+                    LinkedScreen next = _screens.Crossing(bounds, point, _lastX, _lastY,Array.IndexOf(sources,bounds));
                     if (next != null && next.Client.IsConnected &&
                         (Control.MouseButtons & (MouseButtons.Left | MouseButtons.Right | MouseButtons.Middle)) == 0)
                     {
-                        _placement = next.Side;
+                        _placement=SideFor(point.X>=bounds.Right-2 && point.X>_lastX?1:point.X<=bounds.Left+1 && point.X<_lastX?0:point.Y<=bounds.Top+1?2:3);
                         _client = next.Client;
-                        Rectangle[] sources = Placement.Monitors();
                         if (bounds == sources[Placement.Index(next.Device.Layout.Source, sources.Length)] && IsOuterEdge(bounds, point))
                         {
                             ActivateRemote(point, bounds, next);

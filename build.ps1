@@ -17,12 +17,12 @@ $references = @(
     'System.Windows.Forms.dll',
     'System.Security.dll',
     'System.Runtime.Serialization.dll',
-    'System.Xml.dll'
+    'System.Xml.dll', 'System.Web.Extensions.dll'
 )
 
 $sources = @('LanHandoff.cs', 'MainForm.Design.cs', 'BrandArtwork.cs',
     'SessionSupport.cs', 'SessionChannel.cs', 'ControllerClient.cs', 'TargetServer.cs',
-    'DeviceStore.cs', 'LocalDiscovery.cs', 'Devices.UI.cs', 'LinkQuality.cs', 'GameProfiles.cs', 'PointerMotion.cs', 'DisplayGeometry.cs', 'ScreenLayout.cs', 'Theme.cs', 'ScreenGroup.cs', 'DesktopDrop.cs', 'Transfers.cs', 'Transfer.UI.cs', 'TransferHistory.cs', 'Updates.cs', 'ControlChannelSelfTest.cs') |
+    'DeviceStore.cs', 'LocalDiscovery.cs', 'Devices.UI.cs', 'LinkQuality.cs', 'GameProfiles.cs', 'PointerMotion.cs', 'DisplayGeometry.cs', 'Topology.cs', 'Preferences.cs', 'ScreenLayout.cs', 'Theme.cs', 'ScreenGroup.cs', 'DesktopDrop.cs', 'Transfers.cs', 'Transfer.UI.cs', 'TransferHistory.cs', 'Updates.cs', 'ControlChannelSelfTest.cs') |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 
 Add-Type `

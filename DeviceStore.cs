@@ -10,12 +10,14 @@ namespace LanHandoff
     internal sealed class Device
     {
         public string Host;
+        public DeviceOptions Options = new DeviceOptions();
+        public string Caption { get { return string.IsNullOrWhiteSpace(Options.Name)?Host:Options.Name; } }
         public int Port;
         public string Pin;
         public byte[] Secret;
         public PeerPlacement Side;
         public Placement Layout = new Placement();
-        public override string ToString() { return Host + "  ·  " + Port; }
+        public override string ToString() { return Caption + "  ·  " + (Caption==Host?Port.ToString():Host); }
     }
 
     // The settings and keys are encrypted for the current Windows user. No PINs are stored.
@@ -29,6 +31,7 @@ namespace LanHandoff
         public List<GameProfile> Games = new List<GameProfile>();
         public bool Light;
         public bool AutoUpdate;
+        public Preferences Prefs = new Preferences();
         public bool KeepHistory = true;
         public readonly List<TransferRecord> History = new List<TransferRecord>();
 
@@ -94,6 +97,18 @@ namespace LanHandoff
                         if (entries < 0 || entries > 50) throw new InvalidDataException();
                         for (int i=0; i<entries; i++) History.Add(TransferRecord.Read(r));
                         if (r.BaseStream.Position < r.BaseStream.Length) AutoUpdate = r.ReadBoolean();
+                        if (r.BaseStream.Position < r.BaseStream.Length)
+                        {
+                            var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+                            Prefs=json.Deserialize<Preferences>(r.ReadString());
+                            foreach(var device in Devices)
+                            {
+                                device.Options=json.Deserialize<DeviceOptions>(r.ReadString());
+                                device.Layout.Free=r.ReadBoolean();
+                                device.Layout.X=r.ReadInt32();
+                                device.Layout.Y=r.ReadInt32();
+                            }
+                        }
                     }
                 }
             }
@@ -141,6 +156,13 @@ namespace LanHandoff
                 w.Write(KeepHistory); w.Write(History.Count);
                 foreach (var item in History) item.Write(w);
                 w.Write(AutoUpdate);
+                var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+                w.Write(json.Serialize(Prefs));
+                foreach(var device in Devices)
+                {
+                    w.Write(json.Serialize(device.Options));
+                    w.Write(device.Layout.Free); w.Write(device.Layout.X); w.Write(device.Layout.Y);
+                }
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));

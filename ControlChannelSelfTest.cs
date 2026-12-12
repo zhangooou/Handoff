@@ -38,6 +38,10 @@ namespace LanHandoff
                 TestPackets();
                 TestGeometry();
                 TestDisplayLayout();
+                var boxes = new[] { new Rectangle(0,0,1920,1080),new Rectangle(1920,0,960,540),new Rectangle(1920,540,960,540) };
+                int mapped;
+                Check(Topology.Neighbor(boxes,0,1,60000,out mapped)==2 && Topology.Neighbor(boxes,1,3,100,out mapped)==2,"shared edge");
+                Check(Topology.Snap(new Rectangle(2890,7,960,540),boxes,-1,10)==new Rectangle(2880,0,960,540),"magnet chain");
                 var desktop = new Rectangle(-1920, -100, 1920, 1080);
                 Check(DesktopDrop.Zone(desktop, 0).Right == desktop.Right &&
                       DesktopDrop.Zone(desktop, 1).Left == desktop.Left &&
@@ -111,7 +115,7 @@ namespace LanHandoff
                 var upper = group[2];
                 int number = left.Number;
                 group.Move(left, PeerPlacement.Above);
-                Check(group[1] == upper && group[2] == left && left.Number == number, "swap screens");
+                Check(left.Side==upper.Side && group[1]==left && left.Number == number, "multiple screens per side");
                 Check(group.ByNumber(number) == left && group.ByNumber(1) == null, "hotkey follows screen after swap");
                 group.Move(left, PeerPlacement.Left);
                 group.Remove(clients[0]);

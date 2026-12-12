@@ -138,7 +138,7 @@ namespace LanHandoff
             if (type == WireMessage.ReturnControl)
             {
                 int position = reader.ReadInt32();
-                if (position < 0 || position > 65535) throw new InvalidDataException("Ошибка координаты.");
+                if (position < 0 || position > 262143) throw new InvalidDataException("Ошибка координаты.");
                 _returnControl(position);
             }
             else if (type == WireMessage.ClipboardText)

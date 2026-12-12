@@ -103,13 +103,14 @@ namespace LanHandoff
             var joint=p.Seam(LocalSize(p),RemoteSize(p,peer),SelectedPlacement());
             int shift=(int)Math.Round(joint.Offset*joint.Local/1000);
             _shift.Text=shift==0?"По центру":((int)SelectedPlacement()<2?(shift<0?"Вверх":"Вниз"):(shift<0?"Влево":"Вправо"))+"   "+Math.Abs(shift)+" пикс.";
+            if(p.Free) _shift.Text=p.X+" × "+p.Y+" пикс.";
             _side.Enabled=_scale.Enabled=_shift.Enabled=_reset.Enabled=edit;
             _source.Enabled=!_connecting;
             _destinationDisplay.Enabled=edit && peer!=null;
             _mapHint.Text=_mapHint.Width<Px(175)?"":peer==null?"Предпросмотр":"Буфер · экран "+peer.Number;
         }
 
-        private void CommitPosition(PeerPlacement side,int offset)
+        private void CommitPosition(PeerPlacement side,int offset,Rectangle? snap=null)
         {
             if (_hooks!=null && _hooks.RemoteActive) return;
             var peer=Current;
@@ -117,8 +118,10 @@ namespace LanHandoff
             _map.BeginMotion();
             if (peer!=null) _screens.Move(peer,side);
             _draftSide=side;
+            p.Free=false;
             p.Offset=offset;
             p.Offset=p.Seam(LocalSize(p),RemoteSize(p,peer),side).Offset;
+            if(snap.HasValue) { p.Free=true; p.X=snap.Value.X; p.Y=snap.Value.Y; }
             _draft=p.Copy();
             if (peer!=null && _store!=null && _store.Devices.Contains(peer.Device))
                 try { _store.Save(); } catch(Exception ex) { SetStatus("Не удалось сохранить схему. "+ex.Message,true); }
@@ -276,6 +279,8 @@ namespace LanHandoff
             private PeerPlacement _pending;
             private int _offset;
             private RectangleF _ghost;
+            private Rectangle _snap;
+            private int Selected { get { return _owner.Current==null ? 1+(int)_owner.SelectedPlacement() : 1+_owner._screens.Index(_owner.Current); } }
 
             public MonitorLayout(MainForm owner)
             {
@@ -352,7 +357,7 @@ namespace LanHandoff
                 if (!_moved && Math.Abs(dx)+Math.Abs(dy)<4) return;
                 _moved=true;
                 var home=_frames[0];
-                var current=_frames[1+(int)_owner.SelectedPlacement()];
+                var current=_frames[Selected];
                 float cx=current.Left+current.Width/2+dx-home.Left-home.Width/2;
                 float cy=current.Top+current.Height/2+dy-home.Top-home.Height/2;
                 bool vertical=Math.Abs(cx)/(home.Width+current.Width)>=Math.Abs(cy)/(home.Height+current.Height);
@@ -366,6 +371,13 @@ namespace LanHandoff
                 Placement draft=_owner.Plan.Copy();
                 draft.Offset=_offset;
                 var snap=draft.Place(_owner.LocalSize(draft),_owner.RemoteSize(draft,_owner.Current),_pending);
+                if (_owner.Current!=null)
+                {
+                    var boxes=_owner._screens.Boxes(_owner.LocalSize(draft),draft.Source);
+                    var wanted=boxes[Selected];
+                    wanted.Offset((int)Math.Round(dx/_factor),(int)Math.Round(dy/_factor));
+                    snap=_snap=Topology.Snap(wanted,boxes,Selected,(int)(9/_factor));
+                }
                 _ghost=Project(snap,home.Location,_factor);
                 Invalidate();
             }
@@ -382,8 +394,8 @@ namespace LanHandoff
                 Capture=false;
                 if (commit)
                 {
-                    _frames[1+(int)_owner.SelectedPlacement()] = _ghost;
-                    _owner.CommitPosition(_pending,_offset);
+                    _frames[Selected] = _ghost;
+                    _owner.CommitPosition(_pending,_offset,_owner.Current==null?(Rectangle?)null:_snap);
                 }
                 Invalidate();
             }
@@ -397,13 +409,15 @@ namespace LanHandoff
             {
                 Rectangle[] boxes=new Rectangle[5];
                 Size home=_owner.LocalSize(_owner.Plan);
+                if(_owner.Current!=null) boxes=_owner._screens.Boxes(home,_owner.Plan.Source);
                 var union=boxes[0]=new Rectangle(Point.Empty,home);
                 for(int i=0;i<4;i++)
                 {
                     var linked=_owner._screens[i];
                     if (linked==null && (_owner._screens.Count>0 || i!=(int)_owner.SelectedPlacement())) continue;
                     var p=linked==null?_owner.Plan:linked.Device.Layout;
-                    boxes[i+1]=p.Place(home,_owner.RemoteSize(p,linked),(PeerPlacement)i);
+                    if(linked!=null && boxes[i+1].IsEmpty) continue;
+                    if(linked==null) boxes[i+1]=p.Place(home,_owner.RemoteSize(p,linked),(PeerPlacement)i);
                     union=Rectangle.Union(union,boxes[i+1]);
                 }
                 _factor=Math.Min(Width*.79f/union.Width,Height*.66f/union.Height)*_zoomPercent/100f;
@@ -423,7 +437,7 @@ namespace LanHandoff
                         for(int y=12;y<Height-5;y+=18) g.FillEllipse(grid,x,y,1.6f,1.6f);
                 using (Pen line=new Pen(Line)) g.DrawLine(line,0,Height-1,Width,Height-1);
                 if (!_drag) Fit();
-                int selected=1+(int)_owner.SelectedPlacement();
+                int selected=Selected;
                 for(int n=0;n<5;n++)
                 {
                     if (_frames[n].Width<=0 || n==selected) continue;
