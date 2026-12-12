@@ -1,15 +1,30 @@
 name: Windows self-tests
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      large_file:
+        description: "Test interrupted transfer of a file larger than 4 GiB"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.large_file && 20 || 5 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Build and run loopback tests
         shell: powershell
-        run: .\test.ps1
+        env:
+          RUN_LARGE_FILE: ${{ inputs.large_file }}
+        run: |
+          if ($env:RUN_LARGE_FILE -eq 'true') {
+            .\test.ps1 -LargeFile
+          } else {
+            .\test.ps1
+          }
