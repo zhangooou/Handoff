@@ -146,8 +146,14 @@ namespace LanHandoff
             var cancel=Command(box,"Отменить",null,delegate
             {
                 var p=selected();
-                if(p!=null && p.Active!=null) p.Cancel();
-                else if(owner()!=null && Ask("Удалить сохранённый прогресс этой передачи?")) owner().Resume.Clear();
+                var slot=owner();
+                if(list.SelectedIndex<0 || list.SelectedIndex>=visible.Count) return;
+                var job=visible[list.SelectedIndex];
+                if(job.Suspended && !Ask(p==null
+                    ? "Удалить прогресс на этом ПК? На другом ПК передачу нужно будет отменить отдельно."
+                    : "Отменить передачу и удалить сохранённый прогресс на обоих ПК?")) return;
+                if(p!=null) p.Discard(job);
+                else if(slot!=null && slot.Resume.Claim(job.Id)==job) job.Close();
             });
             cancel.SetBounds(175,207,130,40);
             Command(box,"История",null,ShowHistory).SetBounds(420,207,140,40);

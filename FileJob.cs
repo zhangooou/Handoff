@@ -248,7 +248,12 @@ namespace LanHandoff
         {
             if(!job.Sending || Checkpoints==null || Checkpoints.Claim(job.Id)!=job) return;
             try { job.VerifyCheckpoint(); Start(job); }
-            catch { job.Close(); throw; }
+            catch
+            {
+                job.Close();
+                lock(this) if(!_closed) _queue(new InputPacket {Type=WireMessage.CancelFile,Job=job});
+                throw;
+            }
         }
 
         public void Accept(FileJob job,string path)
@@ -296,6 +301,17 @@ namespace LanHandoff
         }
 
         public void Cancel(){lock(this) End(false,"Отменено",true);}
+
+        public void Discard(FileJob job)
+        {
+            lock(this)
+            {
+                if (_job == job) { Cancel(); return; }
+                if (Checkpoints == null || Checkpoints.Claim(job.Id) != job) return;
+                job.Close();
+                if (!_closed) _queue(new InputPacket {Type=WireMessage.CancelFile, Job=job});
+            }
+        }
         public void Close()
         {
             lock(this)
@@ -359,6 +375,11 @@ namespace LanHandoff
                     { _queue(new InputPacket {Type=WireMessage.CancelFile,Job=incoming}); return; }
                     _job=incoming;
                     Offer(incoming); return;
+                }
+                if(type==WireMessage.CancelFile && Checkpoints!=null)
+                {
+                    var pending=Checkpoints.Claim(id);
+                    if(pending!=null) { pending.Close(); return; }
                 }
                 if(_job==null || _job.Id!=id) return;
                 if(!Allowed()){ Cancel(); return; }

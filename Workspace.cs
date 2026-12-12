@@ -216,10 +216,16 @@ namespace LanHandoff
                     o.Mouse=toggles[0].Checked;o.Keyboard=toggles[1].Checked;
                     o.Clipboard=toggles[2].Checked;o.Files=toggles[3].Checked;o.Restore=toggles[4].Checked;
                     if(!o.Clipboard) _clipboardCheck.Checked=false;
-                    if(!o.Files) o.Resume.Clear();
+
                     if(d!=null && o.Restore) { _pausedPeers.Remove(d); _retry=_store.Automatic; }
                     foreach(var transfer in AllTransfers())
-                        if(transfer!=null && transfer.Access==o && !o.Files) transfer.Files.Cancel();
+                        if(transfer!=null && transfer.Access==o && !o.Files)
+                        {
+                            transfer.Files.Cancel();
+                            var partial=o.Resume.Peek;
+                            if(partial!=null) transfer.Files.Discard(partial);
+                        }
+                    if(!o.Files) o.Resume.Clear();
                     if(d==null && _server!=null) _server.ResetInput();
                     SavePreferences(); _map.Invalidate(); f.Close();
                 });

@@ -12,7 +12,8 @@ namespace LanHandoff
         [StructLayout(LayoutKind.Sequential)]
         private struct Bounds { public int Left, Top, Right, Bottom; }
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle, out Bounds bounds);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr handle, out Bounds bounds);
+        [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr handle, ref Point point);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
 
@@ -20,13 +21,20 @@ namespace LanHandoff
         {
             IntPtr handle = GetForegroundWindow();
             Bounds bounds;
-            if (handle == IntPtr.Zero || handle == own || !GetWindowRect(handle, out bounds)) return false;
-            Rectangle screen = Screen.FromHandle(handle).Bounds;
-            if (bounds.Left > screen.Left || bounds.Top > screen.Top ||
-                bounds.Right < screen.Right || bounds.Bottom < screen.Bottom) return false;
-            StringBuilder name = new StringBuilder(128);
-            GetClassName(handle, name, name.Capacity);
-            return name.ToString() != "Progman" && name.ToString() != "WorkerW" && name.ToString() != "Shell_TrayWnd";
+            Point origin = Point.Empty;
+            if (handle == IntPtr.Zero || handle == own || !GetClientRect(handle, out bounds) ||
+                !ClientToScreen(handle, ref origin)) return false;
+            var name = new StringBuilder(128);
+            if (GetClassName(handle, name, name.Capacity) == 0) return false;
+            var client = new Rectangle(origin, new Size(bounds.Right, bounds.Bottom));
+            return IsFullscreen(Screen.FromHandle(handle).Bounds, client, name.ToString());
+        }
+
+        internal static bool IsFullscreen(Rectangle screen, Rectangle client, string windowClass)
+        {
+            // Maximized windows can extend beyond the monitor, but their client area excludes the title bar.
+            return client.Contains(screen) && windowClass != "Progman" && windowClass != "WorkerW" &&
+                windowClass != "Shell_TrayWnd" && windowClass != "Shell_SecondaryTrayWnd";
         }
     }
 

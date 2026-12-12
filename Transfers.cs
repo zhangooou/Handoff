@@ -13,6 +13,7 @@ namespace LanHandoff
         public string Name;
         public int Width, Height, Size, Format;
         public byte[] Data;
+        public object Consent; // Local only. Manual offers use an explicit confirmation instead.
         public bool IsImage { get { return Width != 0; } }
 
         public void Validate()
@@ -93,7 +94,12 @@ namespace LanHandoff
         public Action<Attachment, bool> Finished;
 
         public DeviceOptions Access=new DeviceOptions();
-        public bool Permitted(Attachment item) {return item.IsImage || item.Format!=0?Access.Clipboard:Access.Files;}
+        public ClipboardSession Clipboard;
+        public bool Permitted(Attachment item)
+        {
+            if (!item.IsImage && item.Format == 0) return Access.Files;
+            return Access.Clipboard && (item.Consent == null || (Clipboard != null && item.Consent == Clipboard.Consent));
+        }
         public readonly FilePipe Files;
         public Transfers(Action<InputPacket> queue) { _queue = queue; Files=new FilePipe(queue); }
 
@@ -116,6 +122,7 @@ namespace LanHandoff
             lock (this)
             {
                 if (_incoming != offer || _approved) return;
+                accept = accept && Permitted(offer);
                 _approved = accept;
                 if (accept) offer.Data = new byte[offer.Size];
                 else _incoming = null;
@@ -179,7 +186,16 @@ namespace LanHandoff
                 Attachment done = null;
                 lock (this)
                 {
-                    if (!_approved || _delivered || _incoming == null || count != Math.Min(Chunk, _incoming.Size - _received))
+                    if (!_approved || _delivered || _incoming == null) throw new InvalidDataException();
+                    // A revoked sender writes an abort marker instead of the next block.
+                    if (count == -1)
+                    {
+                        _approved = false;
+                        _incoming = null;
+                        _queue(new InputPacket { Type = WireMessage.Receipt, Down = false });
+                        return;
+                    }
+                    if (count != Math.Min(Chunk, _incoming.Size - _received))
                         throw new InvalidDataException();
                     byte[] bytes = reader.ReadBytes(count);
                     if (bytes.Length != count) throw new EndOfStreamException();
@@ -187,7 +203,11 @@ namespace LanHandoff
                     _received += count;
                     if (_received == _incoming.Size) { _delivered = true; done = _incoming; }
                 }
-                if (done != null) Received(done);
+                if (done != null)
+                {
+                    if (Permitted(done)) Received(done);
+                    else Complete(done, false);
+                }
             }
             else
             {

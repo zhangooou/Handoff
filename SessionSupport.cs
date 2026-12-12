@@ -195,6 +195,9 @@ namespace LanHandoff
         private readonly Action<bool> _notify;
         private uint _sequence;
         private bool _local, _peer;
+        // A new opt-in must never revive an automatic transfer from an earlier one.
+        private object _consent;
+        public object Consent { get { lock (_gate) return _consent; } }
 
         public ClipboardSession(Action<bool> notify) { _notify = notify; }
         public bool Enabled { get { lock (_gate) return _local && _peer; } }
@@ -206,6 +209,7 @@ namespace LanHandoff
                 if (_local == enabled) return;
                 _sequence = NativeMethods.GetClipboardSequenceNumber();
                 _local = enabled;
+                _consent = _local && _peer ? new object() : null;
                 _notify(enabled);
             }
         }
@@ -217,6 +221,7 @@ namespace LanHandoff
                 if (_peer == enabled) return;
                 _sequence = NativeMethods.GetClipboardSequenceNumber();
                 _peer = enabled;
+                _consent = _local && _peer ? new object() : null;
             }
         }
 

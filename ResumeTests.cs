@@ -112,6 +112,21 @@ namespace LanHandoff
                 try { job.VerifyCheckpoint(); } catch(IOException){rejected=true;}
                 finally {job.Close();}
                 Check(rejected,"same-size content change");
+                var left=new ResumeSlot();
+                var right=new ResumeSlot();
+                var receiver=new FilePipe(delegate{}) {Checkpoints=right};
+                var sender=new FilePipe(packet=>
+                {
+                    using(var reader=new BinaryReader(new MemoryStream(packet.Job.Id.ToByteArray())))
+                        receiver.Read(packet.Type,reader);
+                }) {Checkpoints=left};
+                var pending=FileJob.Create(new[]{path});
+                left.Hold(pending);
+                right.Hold(new FileJob {Id=pending.Id});
+                sender.Discard(new FileJob());
+                Check(left.Peek==pending && right.Peek!=null,"ignore stale cancellation");
+                sender.Discard(pending);
+                Check(left.Peek==null && right.Peek==null,"clear both checkpoints");
                 var destination=new FileJob();
                 bool occupied=false, full=false;
                 try{destination.Prepare(path);}catch(IOException){occupied=true;}

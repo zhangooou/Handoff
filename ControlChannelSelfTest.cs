@@ -39,6 +39,7 @@ namespace LanHandoff
                 Check(!EdgeGuard.CanCross(new Rectangle(0,0,200,100),new Point(0,9),0,10),"guarded corner");
                 var magic=MainForm.MagicPacket("02:34:56:78:9a:bc");
                 Check(magic.Length==102 && magic[5]==255 && magic[6]==2 && magic[101]==188,"wake packet");
+                TestAppearanceAndGuard();
                 TestStableNumbers();
                 TestChangedFile();
                 TestManifest();
@@ -397,6 +398,7 @@ namespace LanHandoff
                 using (var receiver = new TargetServer(delegate { }, delegate { }))
                 using (var client = new ControllerClient(delegate { }, delegate { }, delegate { }))
                 {
+                    receiver.Access=store.Prefs.Controller;
                     int port = receiver.Start(0, true, store);
                     Check(receiver.TrustedOnly && receiver.PairingCode == null, "no PIN fallback");
                     client.ConnectAsync("127.0.0.1", port, null, fp => false, true, device).GetAwaiter().GetResult();
@@ -406,9 +408,19 @@ namespace LanHandoff
                     receiver.Identify = (index, id) => Interlocked.Exchange(ref badge, index == 0 ? id : -1);
                     client.Enqueue(new InputPacket { Type = WireMessage.Identify, A = 0, B = 3 });
                     Check(SpinWait.SpinUntil(() => badge == 3, 2000), "identify display over TLS");
+                    var sink=receiver.Transfers.Files;
+                    string output=Path.Combine(root,"received.bin");
+                    sink.Offer=j=>{sink.Accept(j,output);sink.Toggle();};
+                    client.Transfers.Files.Start(FileJob.Create(new[]{Application.ExecutablePath}));
+                    Check(SpinWait.SpinUntil(()=>sink.Active!=null && sink.Active.Done>0,5000),"transfer before revocation");
+                    receiver.Stop();
+                    store.RevokeController();
+                    Check(SpinWait.SpinUntil(()=>!client.IsConnected,3000),"revoke stops active session");
+                    Check(sink.Checkpoints.Peek==null && !File.Exists(output) && Directory.GetFiles(root,"*.part").Length==0,
+                        "revoke removes partial transfer");
                 }
-                store.RevokeController();
-                Check(!new DeviceStore(root).HasController && new DeviceStore(root).Devices.Count==1,"independent revoke");
+                Check(!new DeviceStore(root).HasController && new DeviceStore(root).Devices.Count==1 &&
+                    !store.Verify(nonce,DeviceStore.Proof(device.Secret,nonce)),"independent revoke");
                 store.Forget();
                 Check(!new DeviceStore(root).HasController && !store.Verify(nonce, DeviceStore.Proof(device.Secret, nonce)), "revoke trust");
             }
@@ -454,6 +466,7 @@ namespace LanHandoff
                     TestTransfer(client.Transfers, server.Transfers);
                     TestTransfer(server.Transfers, client.Transfers);
                     TestFiles(client.Transfers.Files,server.Transfers.Files);
+                    TestConsentChange(client.Transfers,server.Transfers);
                     server.Access.Clipboard=false;
                     sent.Reset();
                     client.SendClipboardText("Привет");
@@ -472,6 +485,33 @@ namespace LanHandoff
             }
         }
 
+        private static void TestConsentChange(Transfers sender, Transfers receiver)
+        {
+            int result=0, delivered=0;
+            receiver.Received=a=>{Interlocked.Increment(ref delivered);receiver.Complete(a,true);};
+            sender.Finished=(a,ok)=>Interlocked.Exchange(ref result,ok?1:-1);
+            foreach(bool revokeSender in new[]{true,false})
+            {
+                result=0;
+                receiver.Offer=a=>
+                {
+                    a.Consent=receiver.Clipboard.Consent;
+                    var session=revokeSender?sender.Clipboard:receiver.Clipboard;
+                    session.SetLocal(false);
+                    session.SetLocal(true);
+                    receiver.Decide(a,true);
+                };
+                Check(SpinWait.SpinUntil(()=>sender.Clipboard.Enabled && receiver.Clipboard.Enabled,3000),"clipboard enabled");
+                sender.Start(new Attachment {Name="image",Width=128,Height=128,Size=65536,Data=new byte[65536],
+                    Consent=sender.Clipboard.Consent});
+                Check(SpinWait.SpinUntil(()=>result!=0,3000) && result==-1 && delivered==0,"stale image cancelled");
+            }
+            result=0;
+            receiver.Offer=a=>receiver.Decide(a,true);
+            sender.Start(new Attachment {Name="rtf",Format=1,Size=8,Data=new byte[8]});
+            Check(SpinWait.SpinUntil(()=>result==1,3000) && delivered==1,"next manual transfer");
+        }
+
         private static void TestDenied(Transfers sender,Transfers receiver)
         {
             bool offered=false;
@@ -486,6 +526,27 @@ namespace LanHandoff
             accepted=0;
             sender.Files.Start(FileJob.Create(new[]{Application.ExecutablePath}));
             Check(SpinWait.SpinUntil(()=>accepted==-1,3000) && !offered,"deny file transfer before offer");
+        }
+
+        private static void TestAppearanceAndGuard()
+        {
+            var screen = new Rectangle(-1920, -60, 1920, 1080);
+            Check(GameGuard.IsFullscreen(screen, screen, "Borderless"), "fullscreen on secondary monitor");
+            Check(!GameGuard.IsFullscreen(screen, new Rectangle(-1920,-30,1920,1050), "Maximized") &&
+                !GameGuard.IsFullscreen(screen, new Rectangle(0,0,1920,1080), "Other") &&
+                !GameGuard.IsFullscreen(screen, screen, "WorkerW"), "desktop and windowed guard");
+            foreach (bool light in new[] {true, false})
+            {
+                var panel = Color.FromArgb(light ? -1 : unchecked((int)0xff161c27));
+                var canvas = light ? Color.FromArgb(240,244,249) : Color.FromArgb(13,17,25);
+                var ink = light ? Color.FromArgb(24,36,56) : Color.FromArgb(242,245,250);
+                foreach (Color raw in new[] {Color.Black, Color.White, Color.Gray, Color.Yellow, Color.Blue, panel, canvas, ink})
+                {
+                    var c = MainForm.ReadableAccent(raw, panel, canvas, ink, light ? 12 : 15);
+                    Check(MainForm.Contrast(c, canvas) >= 4.5 && MainForm.Contrast(c, panel) >= 4.5 &&
+                        MainForm.Contrast(MainForm.ButtonText(c), c) >= 4.5, "accent contrast");
+                }
+            }
         }
 
         private static void TestStableNumbers()

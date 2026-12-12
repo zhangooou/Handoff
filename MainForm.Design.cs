@@ -227,7 +227,7 @@ namespace LanHandoff
                 At(_expand,end-40,17,40,40);
                 At(_options,end-190,17,140,40);
                 At(_share,vw<655?margin:end-332,vw<655?72:17,132,40);
-                At(_heading,margin,navH+15,body-170,40);
+                At(_heading,margin,navH+15,body-183,40);
                 At(_help,margin,navH+57,body,26);
                 At(_stateLabel,end-175,navH+18,175,34);
                 At(_canvasCard,margin,y,left,mapH);
@@ -262,10 +262,10 @@ namespace LanHandoff
                 At(_shiftTitle,21,265-trim*4,full,20);At(_shift,21,289-trim*4,full,39);
                 At(_quick,rx,ry+368+Math.Min(0,extra/2),right,196+Math.Min(0,extra/2));
                 At(_quickTitle,21,11,full,32); At(_clipboardCheck,21,48,full,28);
-                At(_clipboardHint,21,74,full,21); At(_game,21,99,full,28); At(_fullGuard,21,130,full,28);
+                At(_clipboardHint,21,76,full,21); At(_game,21,99,full,28); At(_fullGuard,21,130,full,28);
                 At(_guardHint,21,158,full,23);
                 _guardHint.Visible=extra>=-28;
-                At(_statusLabel,margin,height-40,body-190,35); At(_shortcut,end-197,height-40,197,35);
+                At(_statusLabel,margin,height-40,body-205,35); At(_shortcut,end-197,height-40,197,35);
                 _page.Invalidate();
             }
             finally { _page.ResumeLayout(true); _arranging=false; }

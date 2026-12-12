@@ -197,7 +197,8 @@ namespace LanHandoff
             lock(this)
             {
                 _allowed=null; _certificate=null; Receiver=false;
-                Prefs.Controller.Resume.Clear();
+                Prefs.Controller.Resume.Clear(true);
+                Prefs.Controller.Resume=new ResumeSlot();
                 Save();
             }
         }
@@ -209,7 +210,8 @@ namespace LanHandoff
                 _allowed = _certificate = null;
                 Automatic = false; Preferred = "";
                 foreach(var device in Devices) device.Options.Resume.Clear(true);
-                Prefs.Controller.Resume.Clear();
+                Prefs.Controller.Resume.Clear(true);
+                Prefs.Controller.Resume=new ResumeSlot();
                 Devices.Clear(); Prefs.Spaces.Clear();
                 Save();
             }

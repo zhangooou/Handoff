@@ -21,6 +21,42 @@ namespace LanHandoff
             return Color.FromArgb((a.R*q+b.R*percent)/100, (a.G*q+b.G*percent)/100, (a.B*q+b.B*percent)/100);
         }
 
+        private static double Linear(int component)
+        {
+            double v = component / 255.0;
+            return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+        }
+
+        private static double Luminance(Color c)
+        {
+            return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+        }
+
+        internal static double Contrast(Color a, Color b)
+        {
+            double x = Luminance(a), y = Luminance(b);
+            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+        }
+
+        internal static Color ButtonText(Color background)
+        {
+            Color dark = Hex(0x0D1926);
+            if (Contrast(dark, background) >= 4.5) return dark;
+            return Contrast(Color.White, background) >= 4.5 ? Color.White : Color.Black;
+        }
+
+        internal static Color ReadableAccent(Color requested, Color panel, Color canvas, Color ink, int tint)
+        {
+            // Keep the stored HEX unchanged so switching themes can recover the original color.
+            for (int step = 0; step <= 100; step++)
+            {
+                Color c = Mix(requested, ink, step);
+                if (Contrast(c, canvas) >= 4.5 && Contrast(c, panel) >= 4.5 &&
+                    Contrast(c, Mix(panel, c, tint)) >= 4.5) return c;
+            }
+            return ink;
+        }
+
         private static Color[] Palette()
         {
             return new[] { Canvas, PanelInk, Line, InputFill, Ink, Muted, Accent, AccentTint, ErrorInk, DarkText };
@@ -47,10 +83,12 @@ namespace LanHandoff
             InputFill = Hex(light ? 0xF5F8FC : 0x101620);
             Ink = Hex(light ? 0x182438 : 0xF2F5FA);
             Muted = Hex(light ? 0x506078 : 0xA2AEC1);
-            Accent = LiveInk = _store!=null && _store.Prefs.Color!=0 ? Hex(_store.Prefs.Color) : Hex((light ? Day : Night)[index]);
+            Color requested = _store != null && _store.Prefs.Color != 0
+                ? Hex(_store.Prefs.Color) : Hex((light ? Day : Night)[index]);
+            Accent = LiveInk = ReadableAccent(requested, PanelInk, Canvas, Ink, light ? 12 : 15);
             AccentTint = Mix(PanelInk, Accent, light ? 10 : 15);
             ErrorInk = Hex(light ? 0xB12C42 : 0xFF968D);
-            DarkText = Hex((Accent.R*299+Accent.G*587+Accent.B*114)<145000 ? 0xFEFEFF : 0x0D1926);
+            DarkText = ButtonText(Accent);
             Recolor(this, old, Palette());
             int dark = light ? 0 : 1;
             NativeMethods.DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int));
@@ -217,6 +255,7 @@ namespace LanHandoff
                 Color fg = !Enabled ? Hex(0x758399) : Primary ? DarkText : Quiet ? Accent : Ink;
                 Color fill = Primary && Enabled ? (active ? Mix(Accent, Ink, 14) : Accent) :
                     active ? Mix(PanelInk, Accent, 12) : Quiet ? bg : Drop ? InputFill : Mix(PanelInk, Ink, 5);
+                if (Primary && Enabled && active) fg = ButtonText(fill);
                 if(Nav){ fg=Selected?Accent:active?Ink:Muted; fill=Selected?AccentTint:active?Mix(PanelInk,Ink,7):PanelInk; }
                 Tile(g,new RectangleF(.5f,.5f,Width-1.1f,Height-1.1f),9,fill,
                     Focused && ShowFocusCues ? Accent : Primary || Quiet || Nav ? fill : Line);

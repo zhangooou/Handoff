@@ -79,6 +79,7 @@ namespace LanHandoff
         public int Display, First, Last;
         public bool Down;
         public string Text;
+        public object Consent;
         public Attachment Attachment;
         public FileJob Job;
         public byte[] Bytes;
@@ -856,10 +857,11 @@ namespace LanHandoff
 
         private void ReceiveClipboardText(ClipboardSession source, string text)
         {
-            if (source == null) return;
+            object consent = source == null ? null : source.Consent;
+            if (consent == null) return;
             Post(delegate
             {
-                if (!CanClipboard() || PrivateClipboard() || !_clipboardCheck.Checked || source != CurrentClipboard || !source.Enabled) return;
+                if (!CanClipboard() || PrivateClipboard() || !_clipboardCheck.Checked || source != CurrentClipboard || source.Consent != consent) return;
                 try
                 {
                     if (string.IsNullOrEmpty(text)) Clipboard.Clear();

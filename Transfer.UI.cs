@@ -113,7 +113,9 @@ namespace LanHandoff
             next.Offer = a => Post(delegate
             {
                 if (!Connected(next)) { next.Decide(a, false); return; }
-                bool auto=next==_transfers && AutoFormat(a) && !PrivateClipboard();
+                var consent=next.Clipboard==null?null:next.Clipboard.Consent;
+                bool auto=consent!=null && next==_transfers && AutoFormat(a) && !PrivateClipboard();
+                if(auto) a.Consent=consent;
                 if (!auto && !Visible) ShowFromTray();
                 bool accept = false;
                 try
@@ -168,7 +170,8 @@ namespace LanHandoff
             Transfers target = _transfers;
             if (target == null) return false;
             uint sequence = NativeMethods.GetClipboardSequenceNumber();
-            bool auto=CurrentClipboard!=null && CurrentClipboard.Enabled && _store!=null;
+            var consent=target.Clipboard==null?null:target.Clipboard.Consent;
+            bool auto=consent!=null && _store!=null;
             if (!manual && ((!_offerOnCopy && !auto) || sequence == _lastOffer)) return false;
             if(manual && PrivateClipboard()) {SetStatus("Буфер исключён для этого приложения.",true);return true;}
             try
@@ -185,8 +188,9 @@ namespace LanHandoff
                     var formatted=FormattedClipboard();
                     if(formatted!=null)
                     {
-                        if((!manual && AutoFormat(formatted)) || Ask("Отправить текст с форматированием?"))
-                            target.Start(formatted);
+                        if(!manual && auto && AutoFormat(formatted)) formatted.Consent=consent;
+                        else if(!Ask("Отправить текст с форматированием?")) return true;
+                        if(_transfers==target) target.Start(formatted);
                         return true;
                     }
                 }
@@ -196,7 +200,9 @@ namespace LanHandoff
                     {
                         if (img != null && ((!manual && auto && _store.Prefs.AutoImage) || Ask("Отправить изображение " + img.Width + " × " + img.Height + "?")) && _transfers == target)
                         {
-                            target.Start(Attachment.FromImage(img));
+                            var attachment=Attachment.FromImage(img);
+                            if(!manual && auto && _store.Prefs.AutoImage) attachment.Consent=consent;
+                            target.Start(attachment);
                             SetStatus("Ожидание ответа получателя.", false);
                         }
                     }

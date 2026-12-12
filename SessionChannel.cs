@@ -31,10 +31,19 @@ namespace LanHandoff
             _client.ReceiveTimeout = _client.SendTimeout = TimeoutMs;
             Clipboard = new ClipboardSession(enabled =>
                 Send(new InputPacket { Type = WireMessage.ClipboardEnabled, Down = enabled }));
+            Transfers.Clipboard = Clipboard;
         }
 
         public bool IsOpen { get { return Volatile.Read(ref _closed) == 0; } }
-        public void Send(InputPacket packet) { _queue.Add(packet); }
+        public void Send(InputPacket packet)
+        {
+            if (packet.Type == WireMessage.ClipboardText)
+            {
+                packet.Consent = Clipboard.Consent;
+                if (packet.Consent == null || !_access.Clipboard) return;
+            }
+            _queue.Add(packet);
+        }
 
         public void Run(BinaryReader reader, BinaryWriter writer, Action<WireMessage, BinaryReader> receive)
         {
@@ -85,12 +94,14 @@ namespace LanHandoff
                     }
                     InputPacket packet = _queue.Take(Math.Max(0, HeartbeatMs - (int)clock.ElapsedMilliseconds));
                     if (packet == null) continue;
-                    if (packet.Type == WireMessage.ClipboardText && (!Clipboard.Enabled || !_access.Clipboard)) continue;
+                    if (packet.Type == WireMessage.ClipboardText && (packet.Consent != Clipboard.Consent || !_access.Clipboard)) continue;
+                    if (packet.Type == WireMessage.Block && !Transfers.Permitted(packet.Attachment)) packet.B = -1;
+                    if (packet.Type == WireMessage.FileBytes && !_access.Files) continue;
                     frame.SetLength(0);
                     WritePacket(buffer,packet);
                     writer.Write(frame.GetBuffer(),0,(int)frame.Length);
                     writer.Flush();
-                    if (packet.Type == WireMessage.Block) Transfers.AfterBlock();
+                    if (packet.Type == WireMessage.Block && packet.B >= 0) Transfers.AfterBlock();
                 }
             }
             finally { buffer.Dispose(); Dispose(); }
@@ -146,7 +157,7 @@ namespace LanHandoff
                     break;
                 case WireMessage.Block:
                     writer.Write(packet.B);
-                    writer.Write(packet.Attachment.Data, packet.A, packet.B);
+                    if (packet.B >= 0) writer.Write(packet.Attachment.Data, packet.A, packet.B);
                     break;
                 case WireMessage.Receipt:
                 case WireMessage.Decision:
