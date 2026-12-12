@@ -458,6 +458,8 @@ namespace LanHandoff
             if (_controller != null)
             {
                 _retry = false;
+                if(_store!=null) { _store.Preferred=""; foreach(Device d in _store.Devices) d.Options.Restore=false; }
+                LogEvent("Группа отключена");
                 StopController();
                 SetStatus("Соединение закрыто. Можно подключиться снова.", false);
                 return;
@@ -498,10 +500,13 @@ namespace LanHandoff
                 {
                     _activeDevice.Side = SelectedPlacement();
                     _store.Receiver = false;
+                    foreach(Device d in _store.Devices) d.Options.Restore=false;
+                    _activeDevice.Options.Restore=true;
                     _store.Remember(_activeDevice);
                     _retry = _store.Automatic;
                 }
                 else _retry = false;
+                LogEvent("Подключён · "+connected.Caption);
                 _codeBox.Clear();
                 _connectButton.Text = "Отключить";
                 SetStatus("На связи. Переведите курсор через выбранный край.", false);
@@ -710,6 +715,8 @@ namespace LanHandoff
             const int WM_CLIPBOARDUPDATE = 0x031D;
             if (message.Msg == WM_CLIPBOARDUPDATE && _clipboardCheck != null) Post(CheckClipboard);
             base.WndProc(ref message);
+            if(_store!=null && (message.Msg==0x7E || (message.Msg==0x218 && (message.WParam.ToInt32()==18 || message.WParam.ToInt32()==7))))
+                Post(NetworkChanged);
         }
 
         private void CheckClipboard()

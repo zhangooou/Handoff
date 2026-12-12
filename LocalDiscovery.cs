@@ -15,10 +15,10 @@ namespace LanHandoff
         private const int Port = 24801;
         private const string Prefix = "LanHandoff/3 ";
         private readonly Timer _timer;
-        public LocalDiscovery(IPAddress address, int port)
+        public LocalDiscovery(IPAddress address, int port, string pin)
         {
             if (!Private(address)) return;
-            byte[] message = Encoding.ASCII.GetBytes(Prefix + port);
+            byte[] message = Encoding.ASCII.GetBytes(Prefix + port + "|" + pin);
             _timer = new Timer(delegate
             {
                 try
@@ -43,12 +43,15 @@ namespace LanHandoff
 
         internal static Device Parse(IPAddress address, byte[] data)
         {
-            if (!Private(address) || data.Length > Prefix.Length + 5) return null;
+            if (!Private(address) || data.Length > Prefix.Length + 45) return null;
             string text = Encoding.ASCII.GetString(data);
+            string[] fields=text.Split('|');
+            if(fields.Length>2 || (fields.Length==2 && !System.Text.RegularExpressions.Regex.IsMatch(fields[1],@"\A[0-9A-F]{4}( [0-9A-F]{4}){7}\z"))) return null;
+            text=fields[0];
             int port;
             if (!text.StartsWith(Prefix, StringComparison.Ordinal) ||
                 !int.TryParse(text.Substring(Prefix.Length), out port) || port < 1024 || port > 65535) return null;
-            return new Device { Host = address.ToString(), Port = port };
+            return new Device { Host = address.ToString(), Port = port, Pin=fields.Length==2?fields[1]:null };
         }
 
         public static Task<List<Device>> Find()

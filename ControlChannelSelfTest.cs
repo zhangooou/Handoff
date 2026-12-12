@@ -347,6 +347,9 @@ namespace LanHandoff
                     store.Record(TransferRecord.Create(new Attachment { Name="test.bin", Size=123 }, "PC", true, true));
                     store.AutoUpdate=true; store.Light=true; store.AccentIndex=3;
                     store.Games.Add(new GameProfile { Name = "sample.exe", Pause = false, Speed = 125 });
+                    client.Paired.Options.Restore=true;
+                    client.Paired.Layout.Free=true;
+                    client.Paired.Layout.X=-1234;
                     store.Remember(client.Paired);
                 }
                 store = new DeviceStore(root);
@@ -361,6 +364,8 @@ namespace LanHandoff
                 Check(store.AutoUpdate && store.Light && store.AccentIndex==3, "palette persistence");
                 Check(GameProfile.Find(store.Games, "Sample.EXE").Speed == 125 && !store.Games[0].Pause, "game profile persisted");
                 Device device = store.Devices[0];
+                Check(device.Options.Restore && device.Layout.Free && device.Layout.X==-1234,"group restore");
+                Check(LocalDiscovery.Parse(ip, System.Text.Encoding.ASCII.GetBytes("LanHandoff/3 24800|"+device.Pin)).Pin==device.Pin,"address hint");
                 Check(device.Layout.Source == 1 && device.Layout.Destination == 2 &&
                     device.Layout.Offset == -145 && device.Layout.Scale == 125, "profile layout persisted");
                 byte[] nonce = DeviceStore.RandomBytes();

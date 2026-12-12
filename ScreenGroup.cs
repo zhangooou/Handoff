@@ -105,6 +105,12 @@ namespace LanHandoff
         {
             if (client == null || (_screens.Find(client) == null && client != _controller)) return;
             if (_hooks != null) _hooks.ReturnFrom(client, -1);
+            var removed=_screens.Find(client);
+            if(removed!=null)
+            {
+                if(!error) { removed.Device.Options.Restore=false; if(_store!=null && _store.Preferred==removed.Device.Pin) _store.Preferred=""; }
+                LogEvent((error?"Потеря связи · ":"Отключён · ")+removed.Device.Caption);
+            }
             _screens.Remove(client);
             client.Dispose();
             if (_screens.Count == 0) StopController();
@@ -135,30 +141,49 @@ namespace LanHandoff
             _map.Invalidate();
         }
 
-        private async void JoinScreen(Device d, PeerPlacement side)
+        private async void JoinScreen(Device d, PeerPlacement side, string restoreHost=null)
         {
-            if (_joining != null || _hooks == null || _screens.Contains(d) || _screens.Count>=4) return;
+            if (_joining != null || (_hooks == null && restoreHost==null) || _screens.Contains(d) || _screens.Count>=4) return;
             ControllerClient client = NewController();
             _joining = client;
+            bool first=_hooks==null;
+            if(first) { _connecting=true; _targetMode.Enabled=_connectButton.Enabled=false; }
             SetStatus("Подключение " + d.Host + "…", false);
             try
             {
-                await client.ConnectAsync(d.Host, d.Port, null, fp => false, true, d);
-                if (_joining != client || _hooks == null || !client.IsConnected) return;
+                await client.ConnectAsync(restoreHost??d.Host, d.Port, null, fp => false, true, d);
+                if (_joining != client || !client.IsConnected || IsDisposed || !_store.Devices.Contains(d) ||
+                    (restoreHost!=null && (!_retry || !_store.Automatic || !d.Options.Restore))) return;
+                if(first)
+                {
+                    _hooks=new InputHookManager(_screens,SetStatus);
+                    _hooks.Start();
+                    RefreshGuard();
+                }
+                if(restoreHost!=null) d.Host=restoreHost;
+                d.Options.Restore=true;
+                if(side!=d.Side) d.Layout.Free=false;
                 _screens.Add(new LinkedScreen(client, d, side));
                 d.Side = side;
+                if(first) { SelectScreen(_screens.Find(client)); _connectButton.Text="Отключить"; }
+                LogEvent((restoreHost==null?"Подключён · ":"Восстановлен · ")+d.Caption);
                 _map.Invalidate();
                 SetStatus("Подключён " + d.Host + " · " + Directions[(int)side], false);
                 _store.Save();
             }
             catch (Exception ex)
             {
-                if (_joining == client) SetStatus(ex.Message, true);
+                if (_joining == client)
+                {
+                    if(first && _screens.Count==0 && _hooks!=null) { _hooks.Dispose(); _hooks=null; }
+                    SetStatus(ex.Message,true);
+                }
             }
             finally
             {
                 if (_screens.Find(client) == null) client.Dispose();
                 if (_joining == client) _joining = null;
+                if(first) { _connecting=false; if(!IsDisposed){ _targetMode.Enabled=_controller==null; _connectButton.Enabled=true; } }
                 if (!IsDisposed) UpdateTrayStatus();
             }
         }

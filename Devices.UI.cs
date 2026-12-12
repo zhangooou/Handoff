@@ -41,6 +41,11 @@ namespace LanHandoff
                 _retry = _store.Automatic;
                 UpdateTrayStatus();
                 if (_store.AutoUpdate) CheckUpdates(null);
+                if(!_store.Devices.Exists(x=>x.Options.Restore))
+                {
+                    var previous=_store.Devices.Find(x=>x.Pin==_store.Preferred);
+                    if(previous!=null) previous.Options.Restore=true;
+                }
                 if (_retry && _store.Receiver && _store.HasController)
                 {
                     _retry = false;
@@ -120,14 +125,64 @@ namespace LanHandoff
             menu.Show(_find, 0, _find.Height);
         }
 
-        private void AutoTick()
+        private int _retryIndex;
+        private DateTime _addressCheck;
+        private bool _discovering;
+        private readonly List<Device> _hints=new List<Device>();
+
+        private void NetworkChanged()
         {
-            if (!_retry || _store == null || !_store.Automatic || _store.Receiver || _connecting ||
-                _controller != null || _server != null || !_controllerMode.Checked || DateTime.UtcNow < _next) return;
-            Device device = SavedDevice();
-            if (device == null || device.Pin != _store.Preferred) return;
-            _next = DateTime.UtcNow.AddSeconds(12);
-            ConnectClicked(null, EventArgs.Empty);
+            _next=_addressCheck=DateTime.MinValue;
+            _monitors=Placement.Monitors();
+            if(_hooks!=null) _hooks.DeactivateRemote();
+            _map.Invalidate();
+            UpdateDiscovery();
+        }
+
+        protected override void OnSystemColorsChanged(EventArgs e)
+        {
+            base.OnSystemColorsChanged(e);
+            _addressCheck=DateTime.MinValue;
+        }
+
+        private async void AutoTick()
+        {
+            if(_store==null) return;
+            if(DateTime.UtcNow>=_addressCheck)
+            {
+                _addressCheck=DateTime.UtcNow.AddSeconds(8);
+                string ip=GetPreferredLocalIPv4();
+                if(_localIp.Text!=ip) { _localIp.Text=ip; UpdateDiscovery(); }
+            }
+            if (!_retry || !_store.Automatic || _store.Receiver || _connecting || _joining!=null ||
+                _server!=null || !_controllerMode.Checked || _screens.Count>=4 || DateTime.UtcNow<_next || _discovering) return;
+            var missing=_store.Devices.FindAll(d=>d.Options.Restore && !_screens.Contains(d));
+            if(missing.Count==0) return;
+            _next=DateTime.UtcNow.AddSeconds(4);
+            Device peer=missing[(_retryIndex++ & int.MaxValue)%missing.Count];
+            Device hint=_hints.Find(d=>d.Pin==peer.Pin && d.Port==peer.Port);
+            JoinScreen(peer,peer.Side,hint==null?peer.Host:hint.Host);
+            _discovering=true;
+            try
+            {
+                var hints=await LocalDiscovery.Find();
+                _hints.Clear(); _hints.AddRange(hints);
+            }
+            catch(System.Net.Sockets.SocketException) { _hints.Clear(); }
+            finally { _discovering=false; }
+        }
+
+        private void LogEvent(string message)
+        {
+            if(_store==null) return;
+            lock(_store)
+            {
+                var events=_store.Prefs.Events;
+                events.Insert(0,DateTime.Now.ToString("dd.MM HH:mm:ss")+"    "+message);
+                if(events.Count>100) events.RemoveAt(100);
+                try { _store.Save(); } catch(System.IO.IOException) { }
+                catch(UnauthorizedAccessException) { }
+            }
         }
 
         private static string Shortcut
@@ -242,7 +297,7 @@ namespace LanHandoff
             IPAddress address;
             if (_store != null && _store.Discoverable && _server != null && _server.IsRunning &&
                 IPAddress.TryParse(_localIp.Text, out address))
-                _beacon = new LocalDiscovery(address, (int)_portBox.Value);
+                _beacon = new LocalDiscovery(address, (int)_portBox.Value, _server.Fingerprint);
         }
     }
 }
