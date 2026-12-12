@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,6 +34,7 @@ namespace LanHandoff
                 long hz = System.Diagnostics.Stopwatch.Frequency;
                 quality.Record(hz, hz + hz/100);
                 Check(quality.Describe(hz*2).Contains("10 мс") && quality.Describe(hz*5) == "Нет ответа", "RTT and stale link");
+                TestUpdates();
                 TestPackets();
                 TestGeometry();
                 TestDisplayLayout();
@@ -283,6 +285,44 @@ namespace LanHandoff
             }
         }
 
+        private static void TestUpdates()
+        {
+            string json = @"{""tag_name"":""v99.1.0"",""draft"":false,""prerelease"":false,""assets"":[
+                {""name"":""LanHandoff.exe"",""digest"":""sha256:HASH"",""size"":10000},
+                {""name"":""LanHandoff.exe.sig"",""size"":256}]}".Replace("HASH", new string('a', 64));
+            Func<string, Updates.Release> parse = s => Updates.Parse(System.Text.Encoding.UTF8.GetBytes(s));
+            Check(parse(json).Binary != null && parse(json.Replace("v99", "v1")) == null, "only newer stable releases");
+            Check(parse(json.Replace("false", "true")) == null && parse(json.Replace("v99", "../v99")) == null, "invalid release");
+            Check(parse(json.Replace("sha256", "md5")).Binary == null && parse(json.Replace(".sig", ".txt")).Binary == null, "missing verification data");
+            byte[] data = File.ReadAllBytes(Application.ExecutablePath);
+            using (var rsa = RSA.Create(2048))
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(data);
+                string digest = "sha256:" + BitConverter.ToString(hash).Replace("-", "");
+                var signature = rsa.SignHash(hash, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                Check(Updates.Verified(data, signature, digest, rsa), "valid signature");
+                Check(!Updates.Verified(data, signature, digest + "0", rsa), "invalid digest");
+                signature[0] ^= 1;
+                Check(!Updates.Verified(data, signature, digest, rsa), "invalid signature");
+            }
+            string root = Path.Combine(Path.GetTempPath(), "LanHandoff-update-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string path = Path.Combine(root, "test.exe");
+                File.WriteAllText(path, "old");
+                bool rejected = false;
+                try { Updates.Install(path, data, new Version(99, 1, 0, 0)); }
+                catch (InvalidDataException) { rejected = true; }
+                Check(rejected && File.ReadAllText(path) == "old", "version mismatch preserves original");
+                Updates.Install(path, data, Updates.Current);
+                Check(File.ReadAllText(Directory.GetFiles(root, "*.bak")[0]) == "old" &&
+                    System.Linq.Enumerable.SequenceEqual(data, File.ReadAllBytes(path)), "replace with backup");
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         private static void TestTrust()
         {
             IPAddress ip = IPAddress.Parse("192.168.1.12");
@@ -301,7 +341,7 @@ namespace LanHandoff
                     client.Paired.Layout = new Placement { Source = 1, Destination = 2, Offset = -145, Scale = 125 };
                     for (int i=0; i<50; i++) store.History.Add(new TransferRecord { Name="old", Peer="test" });
                     store.Record(TransferRecord.Create(new Attachment { Name="test.bin", Size=123 }, "PC", true, true));
-                    store.Light=true; store.AccentIndex=3;
+                    store.AutoUpdate=true; store.Light=true; store.AccentIndex=3;
                     store.Games.Add(new GameProfile { Name = "sample.exe", Pause = false, Speed = 125 });
                     store.Remember(client.Paired);
                 }
@@ -314,7 +354,7 @@ namespace LanHandoff
                 store.Save();
                 var cleared = new DeviceStore(root);
                 Check(!cleared.KeepHistory && cleared.History.Count == 0, "history cleared and disabled");
-                Check(store.Light && store.AccentIndex==3, "palette persistence");
+                Check(store.AutoUpdate && store.Light && store.AccentIndex==3, "palette persistence");
                 Check(GameProfile.Find(store.Games, "Sample.EXE").Speed == 125 && !store.Games[0].Pause, "game profile persisted");
                 Device device = store.Devices[0];
                 Check(device.Layout.Source == 1 && device.Layout.Destination == 2 &&

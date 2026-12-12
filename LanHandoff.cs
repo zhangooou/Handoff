@@ -801,6 +801,7 @@ namespace LanHandoff
             if (_server != null) _server.Dispose();
             _server = null;
             ReleaseDesignResources();
+            ApplyUpdateOnExit();
         }
     }
 

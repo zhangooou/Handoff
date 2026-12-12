@@ -28,6 +28,7 @@ namespace LanHandoff
         public bool Automatic, Receiver, Game, Fullscreen, Discoverable;
         public List<GameProfile> Games = new List<GameProfile>();
         public bool Light;
+        public bool AutoUpdate;
         public bool KeepHistory = true;
         public readonly List<TransferRecord> History = new List<TransferRecord>();
 
@@ -92,6 +93,7 @@ namespace LanHandoff
                         int entries = r.ReadInt32();
                         if (entries < 0 || entries > 50) throw new InvalidDataException();
                         for (int i=0; i<entries; i++) History.Add(TransferRecord.Read(r));
+                        if (r.BaseStream.Position < r.BaseStream.Length) AutoUpdate = r.ReadBoolean();
                     }
                 }
             }
@@ -138,6 +140,7 @@ namespace LanHandoff
                 w.Write(Light); w.Write(AccentIndex);
                 w.Write(KeepHistory); w.Write(History.Count);
                 foreach (var item in History) item.Write(w);
+                w.Write(AutoUpdate);
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));

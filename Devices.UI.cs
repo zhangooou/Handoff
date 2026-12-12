@@ -40,6 +40,7 @@ namespace LanHandoff
                 else SelectDevice(_store.Devices.Find(x => x.Pin == _store.Preferred));
                 _retry = _store.Automatic;
                 UpdateTrayStatus();
+                if (_store.AutoUpdate) CheckUpdates(null);
                 if (_retry && _store.Receiver && _store.HasController)
                 {
                     _retry = false;
@@ -149,7 +150,9 @@ namespace LanHandoff
 
         private static CheckBox Option(string text, bool value)
         {
-            return new Switch(text) { Checked = value, Width=TextRenderer.MeasureText(text,Face(10)).Width + 85, Height=32, Margin = new Padding(0, 4, 0, 7) };
+            var toggle = new Switch(text) { Checked = value, Height=32, Margin = new Padding(0, 4, 0, 7) };
+            toggle.Width = TextRenderer.MeasureText(text, toggle.Font).Width + 85;
+            return toggle;
         }
 
         private void SettingsDialog()
@@ -178,22 +181,37 @@ namespace LanHandoff
                 var discover = Option("Объявлять адрес в локальной сети при приёме", _store.Discoverable);
                 var automatic = Option("Восстанавливать сохранённую пару при запуске и обрыве", _store.Automatic);
                 var startup = Option("Открывать LanHandoff при входе в Windows", File.Exists(Shortcut));
+                var updates = Option("Обновлять EXE через GitHub", _store.AutoUpdate);
+                var check = ToolButton("Проверить · " + Updates.Current.ToString(3), 180);
+                check.Click += delegate { CheckUpdates(box); };
+                var updateRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+                updateRow.Controls.AddRange(new Control[] { updates, check });
                 var forget = Option("Забыть все пары и отключить восстановление", false);
                 forget.Enabled = _controller == null && _server == null && !_connecting;
+                int rowWidth = Math.Max(492, Math.Max(automatic.Width, pointer.Width));
+                pointer.Width = discover.Width = automatic.Width = startup.Width = forget.Width = rowWidth;
+                appearance.Margin = updateRow.Margin = Padding.Empty;
+                light.Width = updates.Width = rowWidth - 214;
+                accent.Margin = check.Margin = new Padding(24, 3, 0, 3);
+                check.Width = accent.Width;
                 var ok = ToolButton("Сохранить", 125);
                 ((AppButton)ok).Primary=true;
                 ok.DialogResult = DialogResult.OK;
                 var cancel = ToolButton("Отмена", 100);
                 cancel.DialogResult = DialogResult.Cancel;
                 var actions = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0,10,0,0) };
+                ok.Margin = new Padding(rowWidth - 395, 3, 3, 3);
                 actions.Controls.AddRange(new Control[]{ games, ok, cancel });
-                layout.Controls.AddRange(new Control[] { appearance, pointer, discover, automatic, startup, forget, actions });
+                layout.Controls.AddRange(new Control[] { appearance, pointer, discover, automatic, startup, updateRow, forget, actions });
                 box.Controls.Add(layout);
                 box.CancelButton = cancel;
                 if (box.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
                     SetStartup(startup.Checked);
+                    bool enableUpdates = updates.Checked && !_store.AutoUpdate;
+                    _store.AutoUpdate = updates.Checked;
+                    if (!_manualUpdate && !updates.Checked) _pendingUpdate = null;
                     _store.Light = light.Checked;
                     _store.AccentIndex = accentIndex;
                     ApplyPalette(_store.Light, _store.AccentIndex);
@@ -211,6 +229,7 @@ namespace LanHandoff
                     _retry = _store.Automatic;
                     UpdateDiscovery();
                     SetStatus("Настройки сохранены.", false);
+                    if (enableUpdates) CheckUpdates(null);
                 }
                 catch (Exception ex) { SetStatus("Ошибка сохранения. " + ex.Message, true); }
             }
