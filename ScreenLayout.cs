@@ -114,6 +114,7 @@ namespace LanHandoff
             if (_hooks!=null && _hooks.RemoteActive) return;
             var peer=Current;
             var p=Plan;
+            _map.BeginMotion();
             if (peer!=null) _screens.Move(peer,side);
             _draftSide=side;
             p.Offset=offset;
@@ -231,7 +232,44 @@ namespace LanHandoff
         {
             private readonly MainForm _owner;
             private readonly RectangleF[] _frames=new RectangleF[5];
+            private readonly Timer _motionTimer = new Timer { Interval = 15 };
+            private readonly System.Diagnostics.Stopwatch _elapsed = new System.Diagnostics.Stopwatch();
+            private readonly RectangleF[] _from = new RectangleF[6];
             private Point _start;
+
+            private int Id(int index)
+            {
+                if (index == 0) return 1;
+                LinkedScreen peer = _owner._screens[index-1];
+                return peer == null ? 2 : peer.Number;
+            }
+
+            public void BeginMotion()
+            {
+                if (!Visible || !SystemInformation.IsMenuAnimationEnabled || SystemInformation.TerminalServerSession) return;
+                Array.Clear(_from,0,_from.Length);
+                for (int i=0;i<5;i++)
+                    if (_frames[i].Width>0) _from[Id(i)] = _frames[i];
+                _elapsed.Restart();
+                _motionTimer.Start();
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) _motionTimer.Dispose();
+                base.Dispose(disposing);
+            }
+
+            private RectangleF Animated(int index, RectangleF end)
+            {
+                if (!_motionTimer.Enabled || end.Width<=0) return end;
+                RectangleF start = _from[Id(index)];
+                if (start.Width<=0) return end;
+                float t = (float)Math.Min(1,_elapsed.Elapsed.TotalMilliseconds/185.0);
+                float f = (1-t)*(1-t)*(1-t);
+                return new RectangleF(end.X+(start.X-end.X)*f, end.Y+(start.Y-end.Y)*f,
+                    end.Width+(start.Width-end.Width)*f, end.Height+(start.Height-end.Height)*f);
+            }
             private bool _drag, _moved, _inverse;
             private float _factor;
             private int _zoomPercent=100;
@@ -242,6 +280,11 @@ namespace LanHandoff
             public MonitorLayout(MainForm owner)
             {
                 _owner=owner;
+                _motionTimer.Tick+=delegate
+                {
+                    if (_elapsed.ElapsedMilliseconds>=185 || !Visible) _motionTimer.Stop();
+                    Invalidate();
+                };
                 DoubleBuffered=true;
                 SetStyle(ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);
                 BackColor=PanelInk;
@@ -250,6 +293,7 @@ namespace LanHandoff
             }
             public void Zoom(int step)
             {
+                BeginMotion();
                 _zoomPercent=step==0?100:Math.Max(50,Math.Min(175,_zoomPercent+step*10));
                 _owner._zoom.Text=_zoomPercent+"%";
                 Invalidate();
@@ -283,6 +327,8 @@ namespace LanHandoff
             protected override void OnMouseDown(MouseEventArgs e)
             {
                 if (e.Button!=MouseButtons.Left) return;
+                _motionTimer.Stop();
+                Fit();
                 Focus();
                 for(int n=4;n>=0;n--)
                 {
@@ -334,7 +380,11 @@ namespace LanHandoff
                 if (!_drag) return;
                 bool commit=_moved;
                 Capture=false;
-                if (commit) _owner.CommitPosition(_pending,_offset);
+                if (commit)
+                {
+                    _frames[1+(int)_owner.SelectedPlacement()] = _ghost;
+                    _owner.CommitPosition(_pending,_offset);
+                }
                 Invalidate();
             }
 
@@ -359,7 +409,7 @@ namespace LanHandoff
                 _factor=Math.Min(Width*.79f/union.Width,Height*.66f/union.Height)*_zoomPercent/100f;
                 var origin=new PointF(Width*.5f-(union.Left+union.Width/2f)*_factor,
                     Height*.50f-(union.Top+union.Height/2f)*_factor);
-                for (int i=0;i<5;i++) _frames[i]=Project(boxes[i],origin,_factor);
+                for (int i=0;i<5;i++) _frames[i]=Animated(i,Project(boxes[i],origin,_factor));
             }
 
             protected override void OnPaint(PaintEventArgs e)
