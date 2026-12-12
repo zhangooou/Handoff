@@ -293,9 +293,11 @@ namespace LanHandoff
                     client.ConnectAsync("127.0.0.1", port, receiver.PairingCode, fp => fp == receiver.Fingerprint, true).GetAwaiter().GetResult();
                     Check(client.Paired != null && receiver.TrustedOnly && store.HasController, "saved pair");
                     client.Paired.Layout = new Placement { Source = 1, Destination = 2, Offset = -145, Scale = 125 };
+                    store.Games.Add(new GameProfile { Name = "sample.exe", Pause = false, Speed = 125 });
                     store.Remember(client.Paired);
                 }
                 store = new DeviceStore(root);
+                Check(GameProfile.Find(store.Games, "Sample.EXE").Speed == 125 && !store.Games[0].Pause, "game profile persisted");
                 Device device = store.Devices[0];
                 Check(device.Layout.Source == 1 && device.Layout.Destination == 2 &&
                     device.Layout.Offset == -145 && device.Layout.Scale == 125, "profile layout persisted");

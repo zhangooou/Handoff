@@ -26,6 +26,7 @@ namespace LanHandoff
         private byte[] _allowed;
         public readonly List<Device> Devices = new List<Device>();
         public bool Automatic, Receiver, Game, Fullscreen, Discoverable;
+        public List<GameProfile> Games = new List<GameProfile>();
         public bool MatchPointer = true;
         public int ListenPort = 24800;
         public string Preferred = "";
@@ -59,6 +60,13 @@ namespace LanHandoff
                         d.Layout.Offset = r.ReadInt32();
                     }
                 if (r.BaseStream.Position < r.BaseStream.Length) MatchPointer = r.ReadBoolean();
+                if (r.BaseStream.Position < r.BaseStream.Length)
+                {
+                    int games = r.ReadInt32();
+                    if (games < 0 || games > 64) throw new InvalidDataException();
+                    for (int i=0; i<games; i++)
+                        Games.Add(new GameProfile { Name=r.ReadString(), Pause=r.ReadBoolean(), Speed=r.ReadInt32() });
+                }
             }
         }
 
@@ -98,6 +106,8 @@ namespace LanHandoff
                     w.Write(d.Layout.Scale); w.Write(d.Layout.Offset);
                 }
                 w.Write(MatchPointer);
+                w.Write(Games.Count);
+                foreach (var p in Games) { w.Write(p.Name); w.Write(p.Pause); w.Write(p.Speed); }
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));

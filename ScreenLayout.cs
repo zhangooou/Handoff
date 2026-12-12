@@ -55,12 +55,16 @@ namespace LanHandoff
         private void RefreshGuard()
         {
             if (_game == null || _guardHint == null) return;
-            bool held = _game.Checked || (_fullGuard.Checked && IsHandleCreated && GameGuard.CoversMonitor(Handle));
+            var profile = _hooks == null || _store == null ? null : GameProfile.Active(_store.Games);
+            bool held = _game.Checked || (profile != null ? profile.Pause :
+                _fullGuard.Checked && IsHandleCreated && GameGuard.CoversMonitor(Handle));
             _guardHint.Text = _targetMode.Checked ? "На основном компьютере" : held ? "Переходы приостановлены" : "Переходы разрешены";
+            if (profile != null) _guardHint.Text = profile.Name + (held ? " · Пауза" : " · " + profile.Speed + " %");
             _guardHint.ForeColor = held ? Accent : Muted;
             if (_hooks != null)
             {
                 _hooks.MatchPointer = _store == null || _store.MatchPointer;
+                _hooks.Speed = profile == null ? 100 : profile.Speed;
                 _hooks.Paused = held;
             }
         }
