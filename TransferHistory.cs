@@ -8,7 +8,7 @@ namespace LanHandoff
     internal sealed class TransferRecord
     {
         public string Name, Peer;
-        public int Size;
+        public long Size;
         public bool Sending, Success;
         public DateTime Utc;
 
@@ -20,13 +20,17 @@ namespace LanHandoff
 
         public void Write(BinaryWriter w)
         {
-            w.Write(Utc.Ticks); w.Write(Name); w.Write(Peer); w.Write(Size); w.Write(Sending); w.Write(Success);
+            w.Write(Utc.Ticks); w.Write(Name); w.Write(Peer); w.Write(Size>int.MaxValue?-1:(int)Size);
+            if(Size>int.MaxValue) w.Write(Size); w.Write(Sending); w.Write(Success);
         }
 
         public static TransferRecord Read(BinaryReader r)
         {
-            return new TransferRecord { Utc = new DateTime(r.ReadInt64(), DateTimeKind.Utc), Name = r.ReadString(),
-                Peer = r.ReadString(), Size = r.ReadInt32(), Sending = r.ReadBoolean(), Success = r.ReadBoolean() };
+            var record = new TransferRecord { Utc = new DateTime(r.ReadInt64(), DateTimeKind.Utc), Name = r.ReadString(),
+                Peer = r.ReadString(), Size = r.ReadInt32() };
+            if(record.Size==-1) record.Size=r.ReadInt64();
+            record.Sending=r.ReadBoolean(); record.Success=r.ReadBoolean();
+            return record;
         }
     }
 

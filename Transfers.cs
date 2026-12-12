@@ -91,7 +91,8 @@ namespace LanHandoff
         public Action<Attachment> Offer, Received;
         public Action<Attachment, bool> Finished;
 
-        public Transfers(Action<InputPacket> queue) { _queue = queue; }
+        public readonly FilePipe Files;
+        public Transfers(Action<InputPacket> queue) { _queue = queue; Files=new FilePipe(queue); }
 
         public void Start(Attachment a)
         {

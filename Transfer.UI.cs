@@ -32,16 +32,16 @@ namespace LanHandoff
             };
             DragDrop += delegate(object sender, DragEventArgs e)
             {
-                string path = DesktopDrop.SingleFile(e.Data, e.AllowedEffect);
-                if (string.IsNullOrEmpty(path) || _transfers == null)
+                string[] path = DesktopDrop.Files(e.Data, e.AllowedEffect);
+                if (path==null || _transfers == null)
                 {
                     e.Effect = DragDropEffects.None;
-                    SetStatus("Перетащите один файл.", true);
+                    SetStatus("Выберите файлы или папки.", true);
                     return;
                 }
                 Transfers target = _transfers;
                 e.Effect = DragDropEffects.Copy;
-                Post(delegate { OfferFile(path, target); });
+                Post(delegate { OfferFiles(path, target); });
             };
         }
 
@@ -49,11 +49,17 @@ namespace LanHandoff
         {
             if (_transfers == null) { ShowHistory(); return; }
             var menu = new ContextMenuStrip();
-            menu.Items.Add("Выбрать файл…", null, delegate
+            menu.Items.Add("Выбрать файлы…", null, delegate
             {
-                using (var file = new OpenFileDialog { CheckFileExists = true, Multiselect = false })
-                    if (file.ShowDialog(this) == DialogResult.OK) OfferFile(file.FileName);
+                using (var file = new OpenFileDialog { CheckFileExists = true, Multiselect = true })
+                    if (file.ShowDialog(this) == DialogResult.OK) OfferFiles(file.FileNames);
             });
+            menu.Items.Add("Выбрать папку…",null,delegate
+            {
+                using(var box=new FolderBrowserDialog())
+                    if(box.ShowDialog(this)==DialogResult.OK) OfferFiles(new[]{box.SelectedPath});
+            });
+            menu.Items.Add("Активные передачи",null,delegate { FileManager(); });
             menu.Items.Add("Из буфера  ·  Ctrl+V", null, delegate { OfferClipboard(true); });
             var copy = new ToolStripMenuItem("Предлагать при копировании") { Checked = _offerOnCopy };
             copy.Click += delegate { _offerOnCopy = !_offerOnCopy; _lastOffer = NativeMethods.GetClipboardSequenceNumber(); };
@@ -84,6 +90,7 @@ namespace LanHandoff
         private void BindPeer(Transfers next, string senderName)
         {
             if (next == null || next.Offer != null) return;
+            BindFiles(next,senderName);
             string destination = null;
             next.Finished = (a, ok) =>
             {
@@ -138,30 +145,13 @@ namespace LanHandoff
                 MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
-        private static string FormatSize(int size)
+        private static string FormatSize(long size)
         {
-            return size >= 1048576 ? (size / 1048576.0).ToString("0.0") + " МБ" :
-                Math.Ceiling(size / 1024.0) + " КБ";
-        }
-
-        private async void OfferFile(string path, Transfers selected = null, string name = null)
-        {
-            Transfers target = selected ?? _transfers;
-            if (!Connected(target)) return;
-            if (!Visible) ShowFromTray();
-            string recipient = name ?? (_controller == null ? "Основной ПК" : _ipBox.Text);
-            try
-            {
-                if (path.StartsWith(@"\\", StringComparison.Ordinal)) throw new IOException("Выберите локальный файл.");
-                FileInfo info = new FileInfo(path);
-                if (!info.Exists || info.Length > Attachment.Limit) throw new IOException("Выберите один файл до 32 МБ.");
-                if (!Ask(recipient + " • Отправить файл «" + info.Name + "» (" + FormatSize((int)info.Length) + ")?")) return;
-                Attachment a = await Task.Run(() => Attachment.FromFile(path));
-                if (!Connected(target)) return;
-                target.Start(a);
-                SetStatus("Ожидание ответа получателя.", false);
-            }
-            catch (Exception ex) { SetStatus(ex.Message, true); }
+            string[] units={"Б","КБ","МБ","ГБ","ТБ","ПБ"};
+            double value=size;
+            int unit=0;
+            while(value>=1024 && unit<units.Length-1) { value/=1024; unit++; }
+            return value.ToString(unit==0?"0":"0.0")+" "+units[unit];
         }
 
         private bool OfferClipboard(bool manual)
@@ -176,8 +166,7 @@ namespace LanHandoff
                 if (Clipboard.ContainsFileDropList())
                 {
                     StringCollection paths = Clipboard.GetFileDropList();
-                    if (paths.Count == 1) OfferFile(paths[0]);
-                    else SetStatus("Можно отправить один файл.", true);
+                    if(paths.Count>0) { var files=new string[paths.Count]; paths.CopyTo(files,0); OfferFiles(files); }
                     return true;
                 }
                 if (Clipboard.ContainsImage())

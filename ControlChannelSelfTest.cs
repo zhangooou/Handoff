@@ -427,6 +427,7 @@ namespace LanHandoff
                     Check(reply.Wait(3000), "target to controller");
                     TestTransfer(client.Transfers, server.Transfers);
                     TestTransfer(server.Transfers, client.Transfers);
+                    TestFiles(client.Transfers.Files,server.Transfers.Files);
                     client.Dispose();
                     Check(SpinWait.SpinUntil(() => server.PairingCode != null, 3000), "fresh pairing window");
                 }
@@ -438,6 +439,41 @@ namespace LanHandoff
                     Check(lost.Wait(3000) && !next.IsConnected, "disconnect callback");
                 }
             }
+        }
+
+        private static void TestFiles(FilePipe source,FilePipe sink)
+        {
+            string root=Path.Combine(Path.GetTempPath(),"Handoff-files-"+Guid.NewGuid().ToString("N"));
+            string photo=Path.Combine(root,"big.bin"), folder=Path.Combine(root,"папка"), result=Path.Combine(root,"result");
+            Directory.CreateDirectory(folder);
+            try
+            {
+                using(var file=File.Create(photo)) {file.SetLength(35*1024*1024);file.Position=file.Length-1;file.WriteByte(123);}
+                File.WriteAllText(Path.Combine(folder,"notes.txt"),"sample");
+                File.WriteAllBytes(Path.Combine(folder,"empty"),new byte[0]);
+                int complete=0;
+                sink.Offer=j=>{sink.Accept(j,result);sink.Toggle();};
+                source.Finished=(j,ok,detail)=>Interlocked.Exchange(ref complete,ok?1:-1);
+                source.Start(FileJob.Create(new[]{photo,folder}));
+                Check(SpinWait.SpinUntil(()=>sink.Active!=null && sink.Active.Done>0,4000),"stream accepted");
+                Check(!Directory.Exists(result) && sink.Active.Paused,"staged and paused");
+                sink.Toggle();
+                Check(SpinWait.SpinUntil(()=>complete!=0,13000) && complete==1,"resume and complete");
+                using(var file=File.OpenRead(Path.Combine(result,"big.bin")))
+                {
+                    file.Position=file.Length-1;
+                    Check(file.Length==35*1024*1024 && file.ReadByte()==123,"large file streamed");
+                }
+                Check(File.ReadAllText(Path.Combine(result,"папка","notes.txt"))=="sample" &&
+                    File.Exists(Path.Combine(result,"папка","empty")),"folder and empty file");
+                complete=0;
+                sink.Offer=j=>{sink.Accept(j,result+".cancel");sink.Cancel();};
+                source.Start(FileJob.Create(new[]{photo}));
+                Check(SpinWait.SpinUntil(()=>complete==-1,3000) && !File.Exists(result+".cancel") &&
+                    Directory.GetFiles(root,"*.part").Length==0,"cancel cleanup");
+                sink.Offer=null; source.Finished=null;
+            }
+            finally { Directory.Delete(root,true); }
         }
 
         private static void TestSilentPeer()

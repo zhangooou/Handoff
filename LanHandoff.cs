@@ -46,6 +46,7 @@ namespace LanHandoff
 
     internal enum WireMessage : byte
     {
+        Bundle=30, PullFile=31, FileBytes=32, FileDone=33, CancelFile=34, DropPoint=35,
         Pair = 26, Resume = 27, Identify = 22, Pong = 25,
         AuthResult = 2,
         MouseMove = 3,
@@ -79,6 +80,8 @@ namespace LanHandoff
         public bool Down;
         public string Text;
         public Attachment Attachment;
+        public FileJob Job;
+        public byte[] Bytes;
     }
 
     internal static class WireProtocol

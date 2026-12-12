@@ -41,6 +41,13 @@ namespace LanHandoff
                 {
                     WireMessage type = (WireMessage)reader.ReadByte();
                     if (type == WireMessage.ClipboardEnabled) Clipboard.SetPeer(reader.ReadBoolean());
+                    else if(type==WireMessage.DropPoint)
+                    {
+                        int x=reader.ReadUInt16(),y=reader.ReadUInt16(),display=reader.ReadInt32();
+                        var pipe=Transfers.Files;
+                        if(pipe.Marker!=null && pipe.Allowed()) pipe.Marker(x,y,display);
+                    }
+                    else if(type>=WireMessage.Bundle && type<=WireMessage.CancelFile) Transfers.Files.Read(type,reader);
                     else if (type >= WireMessage.Offer && type <= WireMessage.Receipt) Transfers.Read(type, reader);
                     else if (type == WireMessage.Ping) Send(new InputPacket { Type = WireMessage.Pong, Stamp = reader.ReadInt64() });
                     else if (type == WireMessage.Pong) Quality.Record(reader.ReadInt64(), Stopwatch.GetTimestamp());
@@ -83,6 +90,18 @@ namespace LanHandoff
             writer.Write((byte)packet.Type);
             switch (packet.Type)
             {
+                case WireMessage.DropPoint:
+                    writer.Write((ushort)packet.A); writer.Write((ushort)packet.B); writer.Write(packet.Display);
+                    break;
+                case WireMessage.Bundle:
+                case WireMessage.PullFile:
+                case WireMessage.FileBytes:
+                case WireMessage.CancelFile:
+                case WireMessage.FileDone:
+                    writer.Write(packet.Job.Id.ToByteArray());
+                    if(packet.Type==WireMessage.Bundle) packet.Job.Write(writer);
+                    if(packet.Type==WireMessage.FileBytes) { writer.Write(packet.Bytes.Length); writer.Write(packet.Bytes); }
+                    break;
                 case WireMessage.Pong:
                     writer.Write(packet.Stamp);
                     break;
@@ -137,6 +156,7 @@ namespace LanHandoff
         {
             if (Interlocked.Exchange(ref _closed, 1) != 0) return;
             _queue.Close();
+            Transfers.Files.Close();
             _client.Close();
         }
     }
