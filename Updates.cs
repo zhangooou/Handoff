@@ -24,8 +24,8 @@ namespace LanHandoff
         private const int Limit = 16 * 1024 * 1024;
         public static readonly Version Current = typeof(Updates).Assembly.GetName().Version;
 
-        // RSA public key from LanHandoff.cer in the published v1.3.1 package.
-        private const string Modulus = "qYSmFsnL3VH8GTjaXeykFJoHCQVYISVXAwnwFqygMDJR98ylGwrlqSmRhhVz89GLxbWdgdqSH9K9K5QeM1gJQ1Q/4+iuuwokv7gJfIobgccRBPn2o4+OffGQCqoj6xcR9h6wBYJtSOp2ZzF7HW+mhkgtxcQSlUajmd7aMuEj/gY3y0z5uCjQ6yWzB/G89Xj5XSnvMCKEbfpKRMF1/rHTEHQgE/X4HQb6B+iSZfLNQfsOuIPKTi/9QbiiBSN5Z9/jkH2fNX0Vdpeq3497TcQKcVTpmcnG3WTlGEUhuKBUgSEapkjlo6CSdQVzUo+W0pGj0z+4Sw0LmoVdOKq55VPMxQ==";
+        // RSA public key from LanHandoff.cer in the v2.2.0 package.
+        private const string Modulus = "u8/6T6aO3sC+j0QrSyAtDXu0p9iyYNgwQsD2jZ61lHSHf1PnnCpweUxE2KOur7WQ98KT3S1srC2IDgFKWZvqvA6tPKL0smqZAbCCSeXwdmK031KVrh17lTpMI5Dfep1G2r1Ax2lbKUYjJUuplcR5oRiUVhy4mbuwokcC8C1IzUP1yfhmVbZGNA7wLwv9FQbEMslvCNVyzwJlIxNigXXbf3cuEmftlKlDu3h+fkdVZW22y5OwFV9VHElax3AU3WFHvETSejLXCB8KqRto/Taxks9ieGbZKkRHVOeeOGVC9HH3Rq8Zdrw4jr0Gc9QkXD0bjaj+hKai9//Xv00ES/s/XQ==";
 
         [DataContract]
         internal sealed class Asset

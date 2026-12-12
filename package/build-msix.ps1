@@ -1,3 +1,5 @@
+param([string] $SigningDirectory)
+
 $ErrorActionPreference = 'Stop'
 
 $packageDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -8,9 +10,13 @@ $staging = Join-Path $packageDir 'staging'
 $dist = Join-Path $projectDir 'dist'
 $msix = Join-Path $dist 'LanHandoff.msix'
 $certificate = Join-Path $dist 'LanHandoff.cer'
-$signingDirectory = Join-Path $workspaceDir '.local-signing\lanhandoff'
+$explicitSigner = ![string]::IsNullOrWhiteSpace($SigningDirectory)
+if (!$explicitSigner) { $signingDirectory = Join-Path $workspaceDir '.local-signing\lanhandoff' }
 $signingKeyPath = Join-Path $signingDirectory 'LanHandoff-local.pfx'
 $passwordPath = Join-Path $signingDirectory 'LanHandoff-local.password'
+if ($explicitSigner -and (!(Test-Path -LiteralPath $signingKeyPath) -or !(Test-Path -LiteralPath $passwordPath))) {
+    throw 'Missing signing key or protected password in the requested signing directory.'
+}
 $password = $null
 
 $stagingFull = [IO.Path]::GetFullPath($staging)

@@ -11,8 +11,8 @@ $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
     (Resolve-Path -LiteralPath $PfxPath).Path, $Password,
     [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
 try {
-    if ($cert.Thumbprint -ne 'D9E8802E5E6C568085787D56282DF20B91CB943C' -or !$cert.HasPrivateKey) {
-        throw 'Expected the original LanHandoff release signing certificate with its private key.'
+    if ($cert.Thumbprint -ne '7AC7DACC972DEAA5E8A8E531ED754DA9DD4859F6' -or !$cert.HasPrivateKey) {
+        throw 'Expected the LanHandoff 2.2 release signing certificate with its private key.'
     }
     $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
     try {
