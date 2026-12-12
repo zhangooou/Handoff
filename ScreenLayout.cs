@@ -64,6 +64,8 @@ namespace LanHandoff
         private sealed class MonitorLayout : Control
         {
             public ScreenGroup Group;
+            public Action<LinkedScreen> SelectPeer;
+            private readonly Rectangle[] _frames = new Rectangle[4];
             public PeerPlacement Side;
             public Action<PeerPlacement> Choose;
             private bool _drag;
@@ -93,6 +95,12 @@ namespace LanHandoff
             protected override void OnMouseDown(MouseEventArgs e)
             {
                 if (e.Button != MouseButtons.Left || !Enabled) return;
+                if (Group.Count > 0)
+                {
+                    for (int i = 0; i < 4; i++)
+                        if (Group[i] != null && _frames[i].Contains(e.Location)) SelectPeer(Group[i]);
+                    return;
+                }
                 _drag = Capture = true;
                 _pointer = e.Location;
                 Invalidate();
@@ -142,6 +150,7 @@ namespace LanHandoff
                         int cx = x + (i == 0 ? dx : i == 1 ? -dx : 0);
                         int cy = y + (i == 2 ? -dy : i == 3 ? dy : 0);
                         Rectangle frame = new Rectangle(cx - w / 2, cy - h / 2, w, h);
+                        if (!local) _frames[i] = frame;
                         using (Brush fill = new SolidBrush(local ? Ink : selected ? Accent : occupied ? LiveInk : Color.White))
                         using (Pen outline = new Pen(local ? Ink : selected ? Accent : Color.FromArgb(193,203,229), 1.5f))
                         {

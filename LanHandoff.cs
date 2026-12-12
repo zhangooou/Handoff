@@ -720,6 +720,7 @@ namespace LanHandoff
             }
 
             if (_beacon != null) _beacon.Dispose();
+            DisposeDrop();
             if (_clipboardTimer != null) _clipboardTimer.Stop();
             if (_trayIcon != null)
             {

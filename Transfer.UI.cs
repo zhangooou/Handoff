@@ -13,21 +13,35 @@ namespace LanHandoff
         private Transfers _transfers;
         private bool _offerOnCopy;
         private uint _lastOffer;
-        private string _destination;
+        private bool Connected(Transfers transfer)
+        {
+            if (transfer == null) return false;
+            if (_server != null && transfer == _server.Transfers) return true;
+            for (int i = 0; i < 4; i++)
+                if (_screens[i] != null && _screens[i].Client.Transfers == transfer) return true;
+            return false;
+        }
 
         private void SetupTransfers()
         {
             AllowDrop = true;
             DragEnter += delegate(object sender, DragEventArgs e)
             {
-                e.Effect = _transfers != null && e.Data.GetDataPresent(DataFormats.FileDrop) ?
+                e.Effect = _transfers != null && (e.AllowedEffect & DragDropEffects.Copy) != 0 && e.Data.GetDataPresent(DataFormats.FileDrop, false) ?
                     DragDropEffects.Copy : DragDropEffects.None;
             };
             DragDrop += delegate(object sender, DragEventArgs e)
             {
-                var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (paths != null && paths.Length == 1) OfferFile(paths[0]);
-                else SetStatus("Перетащите один файл.", true);
+                string path = DesktopDrop.SingleFile(e.Data, e.AllowedEffect);
+                if (string.IsNullOrEmpty(path) || _transfers == null)
+                {
+                    e.Effect = DragDropEffects.None;
+                    SetStatus("Перетащите один файл.", true);
+                    return;
+                }
+                Transfers target = _transfers;
+                e.Effect = DragDropEffects.Copy;
+                Post(delegate { OfferFile(path, target); });
             };
         }
 
@@ -43,6 +57,9 @@ namespace LanHandoff
             var copy = new ToolStripMenuItem("Предлагать при копировании") { Checked = _offerOnCopy };
             copy.Click += delegate { _offerOnCopy = !_offerOnCopy; _lastOffer = NativeMethods.GetClipboardSequenceNumber(); };
             menu.Items.Add(copy);
+            var drop = new ToolStripMenuItem("Отправлять через край экрана") { Checked = _edgeDrop };
+            drop.Click += delegate { ToggleDrop(!_edgeDrop); };
+            menu.Items.Add(drop);
             menu.Closed += delegate { menu.Dispose(); };
             menu.Show(_share, 0, _share.Height);
         }
@@ -51,36 +68,51 @@ namespace LanHandoff
         {
             Transfers next = _controller != null ? _controller.Transfers : _server != null ? _server.Transfers : null;
             _share.Enabled = next != null;
+            if (next == null && _edgeDrop) ToggleDrop(false);
+            for (int i = 0; i < 4; i++)
+                if (_screens[i] != null) BindPeer(_screens[i].Client.Transfers, _screens[i].Device.Host);
+            if (_server != null) BindPeer(next, "Основной ПК");
             if (_transfers == next) return;
             _transfers = next;
-            _destination = null;
             _offerOnCopy = false;
-            if (next == null) return;
             _lastOffer = NativeMethods.GetClipboardSequenceNumber();
-            next.Status = message => Post(delegate { if (_transfers == next) SetStatus(message, false); });
-            next.Received = a => Post(delegate { if (_transfers == next) FinishTransfer(next, a); });
+        }
+
+        private void BindPeer(Transfers next, string senderName)
+        {
+            if (next == null || next.Offer != null) return;
+            string destination = null;
+            next.Status = message => Post(delegate { if (Connected(next)) SetStatus(senderName + " · " + message, false); });
+            next.Received = a => Post(delegate
+            {
+                if (Connected(next)) FinishTransfer(next, a, destination);
+                destination = null;
+            });
             next.Offer = a => Post(delegate
             {
-                if (_transfers != next) return;
+                if (!Connected(next)) { next.Decide(a, false); return; }
+                if (!Visible) ShowFromTray();
                 bool accept = false;
                 try
                 {
-                    if (a.IsImage) accept = Ask("Принять изображение " + a.Width + " × " + a.Height + " в буфер обмена?");
+                    if (a.IsImage) accept = Ask(senderName + " • Принять изображение " + a.Width + " × " + a.Height + " в буфер обмена?");
                     else
                     {
-                        using (var save = new SaveFileDialog { Title = "Входящий файл  ·  " + FormatSize(a.Size),
+                        using (var save = new SaveFileDialog { Title = senderName + "  ·  Входящий файл  ·  " + FormatSize(a.Size),
+                            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                            RestoreDirectory = true,
                             FileName = a.Name, AddExtension = false, OverwritePrompt = true })
                         {
-                            if (save.ShowDialog(this) == DialogResult.OK && _transfers == next)
+                            if (save.ShowDialog(this) == DialogResult.OK && Connected(next))
                             {
                                 if (File.Exists(save.FileName)) SetStatus("Выберите новое имя. Замена файлов отключена.", true);
-                                else { _destination = save.FileName; accept = true; }
+                                else { destination = save.FileName; accept = true; }
                             }
                         }
                     }
                 }
                 catch (Exception ex) { SetStatus(ex.Message, true); }
-                finally { next.Decide(a, accept && _transfers == next); }
+                finally { next.Decide(a, accept && Connected(next)); }
             });
         }
 
@@ -96,18 +128,20 @@ namespace LanHandoff
                 Math.Ceiling(size / 1024.0) + " КБ";
         }
 
-        private async void OfferFile(string path)
+        private async void OfferFile(string path, Transfers selected = null, string name = null)
         {
-            Transfers target = _transfers;
-            if (target == null) return;
+            Transfers target = selected ?? _transfers;
+            if (!Connected(target)) return;
+            if (!Visible) ShowFromTray();
+            string recipient = name ?? (_controller == null ? "Основной ПК" : _ipBox.Text);
             try
             {
                 if (path.StartsWith(@"\\", StringComparison.Ordinal)) throw new IOException("Выберите локальный файл.");
                 FileInfo info = new FileInfo(path);
                 if (!info.Exists || info.Length > Attachment.Limit) throw new IOException("Выберите один файл до 32 МБ.");
-                if (!Ask("Предложить другому ПК файл «" + info.Name + "» (" + FormatSize((int)info.Length) + ")?")) return;
+                if (!Ask(recipient + " • Отправить файл «" + info.Name + "» (" + FormatSize((int)info.Length) + ")?")) return;
                 Attachment a = await Task.Run(() => Attachment.FromFile(path));
-                if (_transfers != target) return;
+                if (!Connected(target)) return;
                 target.Start(a);
                 SetStatus("Ожидание ответа получателя.", false);
             }
@@ -148,7 +182,7 @@ namespace LanHandoff
             return false;
         }
 
-        private void FinishTransfer(Transfers target, Attachment a)
+        private void FinishTransfer(Transfers target, Attachment a, string destination)
         {
             bool success = false;
             try
@@ -160,17 +194,17 @@ namespace LanHandoff
                 }
                 else
                 {
-                    using (var file = new FileStream(_destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    using (var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         file.Write(a.Data, 0, a.Size);
                     success = true;
-                    Clipboard.SetFileDropList(new StringCollection { _destination });
+                    if (target == _transfers) Clipboard.SetFileDropList(new StringCollection { destination });
                 }
                 _lastOffer = NativeMethods.GetClipboardSequenceNumber();
                 if (CurrentClipboard != null) CurrentClipboard.MarkHandled(_lastOffer);
-                SetStatus(a.IsImage ? "Изображение в буфере. Нажмите Ctrl+V." : "Файл сохранён и скопирован в буфер.", false);
+                SetStatus(a.IsImage ? "Изображение в буфере. Нажмите Ctrl+V." : "Файл сохранён. " + Path.GetFileName(destination), false);
             }
             catch (Exception ex) { SetStatus((success ? "Файл сохранён. " : "") + ex.Message, true); }
-            finally { _destination = null; target.Complete(a, success); }
+            finally { target.Complete(a, success); }
         }
     }
 }

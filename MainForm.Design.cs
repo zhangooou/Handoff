@@ -35,6 +35,7 @@ namespace LanHandoff
         private readonly RadioButton[] _placementButtons = new RadioButton[4];
         private Label _placementHint, _receiveHint, _controllerFooter, _targetFooter;
         private MotionTitle _controllerTitle, _targetTitle;
+        private Label _connectionHelp;
         private ActionButton _connectButton, _startButton;
         private Label _localIp, _pairingCode, _statusLabel, _stateLabel;
         private CheckBox _clipboardCheck;
@@ -138,6 +139,7 @@ namespace LanHandoff
         private Panel BuildControllerView()
         {
             TableLayoutPanel view = WorkspaceGrid("Подключить второй ПК", "Введите адрес и код, которые показывает второй компьютер.", out _controllerTitle);
+            _connectionHelp = (Label)view.GetControlFromPosition(0, 1);
             TableLayoutPanel fields = Grid(47, 30, 23);
             _ipBox = NewEntry("IP-адрес второго ПК", "например, 192.168.1.24");
             _codeBox = NewEntry("Код сопряжения", "6 цифр");
@@ -161,7 +163,7 @@ namespace LanHandoff
                 _placementButtons[i] = direction;
                 placement.Controls.Add(direction, i, 0);
             }
-            _map = new MonitorLayout { Group = _screens, Choose = side => _placementButtons[(int)side].Checked = true };
+            _map = new MonitorLayout { Group = _screens, SelectPeer = SelectScreen, Choose = side => _placementButtons[(int)side].Checked = true };
             view.Controls.Add(_map, 0, 6);
             view.Controls.Add(placement, 0, 7);
             _placementHint = Copy(string.Empty, 9f, Muted);
@@ -417,7 +419,11 @@ namespace LanHandoff
             _receivePortBox.Enabled = _portBox.Enabled;
             _ipBox.ReadOnly = _codeBox.ReadOnly = _connecting || controllerLive;
             _game.Enabled = _fullGuard.Enabled = !_targetMode.Checked;
-            _map.Enabled = !_connecting && !controllerLive;
+            _map.Enabled = !_connecting;
+            _controllerTitle.Text = controllerLive ? "Подключённые компьютеры" : "Подключить второй ПК";
+            _connectionHelp.Text = !controllerLive ? "Введите адрес и код или выберите сохранённый ПК." :
+                _screens.Count > 1 ? "Нажмите на экран, чтобы выбрать ПК для буфера и файлов." :
+                "Добавьте сохранённый ПК через меню «Экраны».";
             foreach (RadioButton option in _placementButtons) option.Enabled = !_connecting && !controllerLive;
             ClipboardSession clipboard = CurrentClipboard;
             _clipboardHint.Text = !_clipboardCheck.Checked ? "Только новый текст · до 512 КБ" :
@@ -429,7 +435,7 @@ namespace LanHandoff
             {
                 _stateLabel.Text = "●  На связи · " + _screens.Count;
                 _connectButton.Text = "Отключить все";
-                _placementHint.Text = "Буфер и файлы · " + _ipBox.Text + "    Выбор ПК — в меню «Экраны».";
+                _placementHint.Text = "Буфер и файлы · " + _ipBox.Text + "    Выбран синий экран.";
             }
             else if (controllerLive) _connectButton.Text = "Отключить";
             if (_screens.Count <= 1 && _placementHint.Text.StartsWith("Буфер и файлы")) UpdatePlacementHint();

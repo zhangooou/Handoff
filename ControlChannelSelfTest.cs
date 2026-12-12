@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace LanHandoff
 {
@@ -21,9 +22,20 @@ namespace LanHandoff
             {
                 TestPackets();
                 TestGeometry();
+                var desktop = new Rectangle(-1920, -100, 1920, 1080);
+                Check(DesktopDrop.Zone(desktop, 0).Right == desktop.Right &&
+                      DesktopDrop.Zone(desktop, 1).Left == desktop.Left &&
+                      DesktopDrop.Zone(desktop, 2).Top == desktop.Top &&
+                      DesktopDrop.Zone(desktop, 3).Bottom == desktop.Bottom, "drop geometry");
                 TestPairing();
                 TestClipboard();
                 TestAttachments();
+                var drag = new DataObject();
+                drag.SetData(DataFormats.FileDrop, false, new string[] { "example.txt" });
+                Check(DesktopDrop.SingleFile(drag, DragDropEffects.Copy) == "example.txt", "OLE file");
+                Check(DesktopDrop.SingleFile(drag, DragDropEffects.Move) == null, "reject move");
+                drag.SetData(DataFormats.FileDrop, false, new string[] { "one", "two" });
+                Check(DesktopDrop.SingleFile(drag, DragDropEffects.Copy) == null, "reject multiple files");
                 if (!localOnly)
                 {
                     TestTrust();
