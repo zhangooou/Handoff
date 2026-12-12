@@ -664,7 +664,7 @@ namespace LanHandoff
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            int dark=1;
+            int dark=LightMode?0:1;
             NativeMethods.DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int));
             _listening = NativeMethods.AddClipboardFormatListener(Handle);
         }

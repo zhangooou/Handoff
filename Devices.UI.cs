@@ -28,6 +28,7 @@ namespace LanHandoff
             {
                 _store = new DeviceStore(Path.Combine(Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData), "LanHandoff"));
+                ApplyPalette(_store.Light, _store.AccentIndex);
                 _loading = true;
                 _game.Checked = _store.Game;
                 _fullGuard.Checked = _store.Fullscreen;
@@ -164,6 +165,15 @@ namespace LanHandoff
                 var draftGames = _store.Games.ConvertAll(p => p.Copy());
                 var games = ToolButton("Профили игр", 155);
                 games.Click += delegate { ProfileDialog(box, draftGames); };
+                var light = Option("Светлая тема", _store.Light);
+                int accentIndex = _store.AccentIndex;
+                var accent = new AppButton("Акцент · " + AccentNames[accentIndex]) { Drop = true, Width=190, Height=34 };
+                accent.Click += delegate
+                {
+                    Choose(accent, AccentNames, accentIndex, i => { accentIndex=i; accent.Text="Акцент · " + AccentNames[i]; });
+                };
+                var appearance = new FlowLayoutPanel { AutoSize=true, WrapContents=false };
+                appearance.Controls.AddRange(new Control[] { light, accent });
                 var pointer = Option("Выравнивать скорость мыши по разрешению экранов", _store.MatchPointer);
                 var discover = Option("Объявлять адрес в локальной сети при приёме", _store.Discoverable);
                 var automatic = Option("Восстанавливать сохранённую пару при запуске и обрыве", _store.Automatic);
@@ -177,13 +187,16 @@ namespace LanHandoff
                 cancel.DialogResult = DialogResult.Cancel;
                 var actions = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0,10,0,0) };
                 actions.Controls.AddRange(new Control[]{ games, ok, cancel });
-                layout.Controls.AddRange(new Control[] { pointer, discover, automatic, startup, forget, actions });
+                layout.Controls.AddRange(new Control[] { appearance, pointer, discover, automatic, startup, forget, actions });
                 box.Controls.Add(layout);
                 box.CancelButton = cancel;
                 if (box.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
                     SetStartup(startup.Checked);
+                    _store.Light = light.Checked;
+                    _store.AccentIndex = accentIndex;
+                    ApplyPalette(_store.Light, _store.AccentIndex);
                     _store.Games = draftGames;
                     _store.MatchPointer = pointer.Checked;
                     _store.Discoverable = discover.Checked;

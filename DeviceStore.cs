@@ -27,6 +27,8 @@ namespace LanHandoff
         public readonly List<Device> Devices = new List<Device>();
         public bool Automatic, Receiver, Game, Fullscreen, Discoverable;
         public List<GameProfile> Games = new List<GameProfile>();
+        public bool Light;
+        public int AccentIndex;
         public bool MatchPointer = true;
         public int ListenPort = 24800;
         public string Preferred = "";
@@ -66,6 +68,11 @@ namespace LanHandoff
                     if (games < 0 || games > 64) throw new InvalidDataException();
                     for (int i=0; i<games; i++)
                         Games.Add(new GameProfile { Name=r.ReadString(), Pause=r.ReadBoolean(), Speed=r.ReadInt32() });
+                    if (r.BaseStream.Position < r.BaseStream.Length)
+                    {
+                        Light = r.ReadBoolean();
+                        AccentIndex = Math.Max(0, Math.Min(4, r.ReadInt32()));
+                    }
                 }
             }
         }
@@ -108,6 +115,7 @@ namespace LanHandoff
                 w.Write(MatchPointer);
                 w.Write(Games.Count);
                 foreach (var p in Games) { w.Write(p.Name); w.Write(p.Pause); w.Write(p.Speed); }
+                w.Write(Light); w.Write(AccentIndex);
                 w.Flush();
                 byte[] bytes = ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path));

@@ -418,7 +418,7 @@ namespace LanHandoff
                 Graphics g=e.Graphics;
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 g.Clear(PanelInk);
-                using (var grid=new SolidBrush(Hex(0x2B3544)))
+                using (var grid=new SolidBrush(Mix(PanelInk,Muted,20)))
                     for(int x=12;x<Width;x+=18)
                         for(int y=12;y<Height-5;y+=18) g.FillEllipse(grid,x,y,1.6f,1.6f);
                 using (Pen line=new Pen(Line)) g.DrawLine(line,0,Height-1,Width,Height-1);
@@ -457,9 +457,9 @@ namespace LanHandoff
                     }
                 }
                 using(var path=BrandArtwork.Rounded(frame,radius))
-                using(var fill=new LinearGradientBrush(frame,selected?Hex(0x86FFDD):Hex(0x414E65),
-                    selected?Hex(0x31D4BC):Hex(0x283446),55f))
-                using(var stroke=new Pen(selected?Hex(0xC0FFF0):Hex(0x687992),1.2f))
+                using(var fill=new LinearGradientBrush(frame,selected?Mix(Accent,Ink,9):Mix(PanelInk,Muted,LightMode?13:32),
+                    selected?Mix(Accent,Color.Black,12):Mix(PanelInk,Muted,LightMode?24:17),55f))
+                using(var stroke=new Pen(selected?Mix(Accent,Ink,30):Mix(PanelInk,Muted,55),1.2f))
                 {
                     g.FillPath(fill,path);
                     g.DrawPath(stroke,path);

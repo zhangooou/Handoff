@@ -7,9 +7,56 @@ namespace LanHandoff
 {
     internal sealed partial class MainForm
     {
-        private static readonly Color Canvas = Hex(0x0D1119), PanelInk = Hex(0x161C27), Line = Hex(0x2A3241),
+        private static Color Canvas = Hex(0x0D1119), PanelInk = Hex(0x161C27), Line = Hex(0x2A3241),
             InputFill = Hex(0x101620), Ink = Hex(0xF2F5FA), Muted = Hex(0xA2AEC1), Accent = Hex(0x63F2CE),
             AccentTint = Hex(0x213D3F), LiveInk = Accent, ErrorInk = Hex(0xFF968D), DarkText = Hex(0x082E2A);
+        private static bool LightMode;
+        private static readonly string[] AccentNames = { "Мята", "Лазурь", "Сирень", "Коралл", "Янтарь" };
+        private static readonly int[] Night = { 0x63F2CE, 0x72C8FF, 0xC1ADFF, 0xFF9E99, 0xFFD079 };
+        private static readonly int[] Day = { 0x007660, 0x0067BE, 0x6741CC, 0xBD3748, 0x975400 };
+
+        private static Color Mix(Color a, Color b, int percent)
+        {
+            int q = 100 - percent;
+            return Color.FromArgb((a.R*q+b.R*percent)/100, (a.G*q+b.G*percent)/100, (a.B*q+b.B*percent)/100);
+        }
+
+        private static Color[] Palette()
+        {
+            return new[] { Canvas, PanelInk, Line, InputFill, Ink, Muted, Accent, AccentTint, ErrorInk, DarkText };
+        }
+
+        private static void Recolor(Control c, Color[] old, Color[] next)
+        {
+            int bg = Array.IndexOf(old, c.BackColor), fg = Array.IndexOf(old, c.ForeColor);
+            if (bg >= 0) c.BackColor = next[bg];
+            if (fg >= 0) c.ForeColor = next[fg];
+            Sheet sheet = c as Sheet;
+            if (sheet != null) sheet.Border = Line;
+            foreach (Control child in c.Controls) Recolor(child, old, next);
+            c.Invalidate();
+        }
+
+        private void ApplyPalette(bool light, int index)
+        {
+            var old = Palette();
+            LightMode = light;
+            Canvas = Hex(light ? 0xF0F4F9 : 0x0D1119);
+            PanelInk = Hex(light ? 0xFFFFFF : 0x161C27);
+            Line = Hex(light ? 0xD5DDE8 : 0x2A3241);
+            InputFill = Hex(light ? 0xF5F8FC : 0x101620);
+            Ink = Hex(light ? 0x182438 : 0xF2F5FA);
+            Muted = Hex(light ? 0x506078 : 0xA2AEC1);
+            Accent = LiveInk = Hex((light ? Day : Night)[index]);
+            AccentTint = Mix(PanelInk, Accent, light ? 10 : 15);
+            ErrorInk = Hex(light ? 0xB12C42 : 0xFF968D);
+            DarkText = Hex(light ? 0xFEFEFF : 0x0D1926);
+            Recolor(this, old, Palette());
+            int dark = light ? 0 : 1;
+            NativeMethods.DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int));
+            ToolStripManager.Renderer = new MenuPainter();
+        }
+
         private sealed class MenuPalette : ProfessionalColorTable
         {
             public override Color ToolStripDropDownBackground { get { return PanelInk; } }
@@ -162,10 +209,10 @@ namespace LanHandoff
                 g.Clear(bg);
                 bool active = _hover && Enabled;
                 Color fg = !Enabled ? Hex(0x758399) : Primary ? DarkText : Quiet ? Accent : Ink;
-                Color fill = Primary && Enabled ? (active ? Hex(0x9BFFE2) : Accent) :
-                    active ? Hex(0x2A3747) : Quiet ? bg : Drop ? InputFill : Hex(0x202836);
+                Color fill = Primary && Enabled ? (active ? Mix(Accent, Ink, 14) : Accent) :
+                    active ? Mix(PanelInk, Accent, 12) : Quiet ? bg : Drop ? InputFill : Mix(PanelInk, Ink, 5);
                 Tile(g,new RectangleF(.5f,.5f,Width-1.1f,Height-1.1f),9,fill,
-                    Focused && ShowFocusCues ? Accent : Primary || Quiet ? fill : Hex(0x313C4E));
+                    Focused && ShowFocusCues ? Accent : Primary || Quiet ? fill : Line);
                 int sz = (int)(Font.Height*1.05);
                 int text = Text.Length == 0 ? 0 : TextRenderer.MeasureText(g,Text,Font,Size.Empty,TextFormatFlags.NoPadding).Width;
                 int left = Drop ? 12 : (Width - text - (Symbol == null ? 0 : sz + (text == 0 ? 0 : 8)))/2;
@@ -188,7 +235,7 @@ namespace LanHandoff
                 var g=e.Graphics;
                 g.Clear(Parent.BackColor);
                 Color color = Checked ? Accent : Muted;
-                if (Checked) Tile(g,new RectangleF(.5f,.5f,Width-1,Height-1),8,AccentTint,Hex(0x335555));
+                if (Checked) Tile(g,new RectangleF(.5f,.5f,Width-1,Height-1),8,AccentTint,Mix(PanelInk,Accent,25));
                 int w = TextRenderer.MeasureText(g,Text,Font).Width, x=(Width-w-23)/2;
                 Glyph(g,Text=="Приём" ? "receive" : "screen",x+9,Height/2,18,color);
                 TextRenderer.DrawText(g,Text,Font,new Rectangle(x+23,0,w+4,Height),color,TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
@@ -207,9 +254,9 @@ namespace LanHandoff
                 var g=e.Graphics;
                 g.Clear(Parent.BackColor);
                 int w=(int)(Font.Height*2.1), h=w/2+2, y=(Height-h)/2, x=Width-w-1;
-                Color fill=!Enabled ? Line : Checked ? Accent : Hex(0x394455);
+                Color fill=!Enabled ? Line : Checked ? Accent : Mix(PanelInk,Ink,24);
                 Tile(g,new Rectangle(x,y,w,h),h/2f,fill,fill);
-                using(var b=new SolidBrush(!Enabled ? Muted : Checked ? DarkText : Ink))
+                using(var b=new SolidBrush(!Enabled ? Muted : Checked ? DarkText : Color.White))
                     g.FillEllipse(b,Checked?x+w-h+3:x+3,y+3,h-6,h-6);
                 TextRenderer.DrawText(g,Text,Font,new Rectangle(0,0,x-5,Height),Enabled ? Ink : Muted,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
