@@ -46,7 +46,7 @@ namespace LanHandoff
 
     internal enum WireMessage : byte
     {
-        Pair = 20, Resume = 21, Identify = 22,
+        Pair = 23, Resume = 24, Identify = 22, Pong = 25,
         AuthResult = 2,
         MouseMove = 3,
         MouseButton = 4,
@@ -72,6 +72,7 @@ namespace LanHandoff
     internal sealed class InputPacket
     {
         public WireMessage Type;
+        public long Stamp;
         public int A;
         public int B;
         public int Display, First, Last;

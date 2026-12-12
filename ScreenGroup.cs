@@ -180,7 +180,7 @@ namespace LanHandoff
             {
                 LinkedScreen screen = _screens[i];
                 if (screen == null) continue;
-                var row = new ToolStripMenuItem(Directions[i] + "  ·  " + screen.Device) { Checked = screen.Client == _controller };
+                var row = new ToolStripMenuItem(Directions[i] + "  ·  " + screen.Device + "  ·  " + screen.Client.Quality) { Checked = screen.Client == _controller };
                 if (screen.Client != _controller)
                     row.DropDownItems.Add("Выбрать для буфера и файлов", null, delegate { SelectScreen(screen); });
                 row.DropDownItems.Add("Отключить этот ПК", null, delegate

@@ -305,7 +305,7 @@ namespace LanHandoff
             if (live)
             {
                 _selectedHost.Text="Экран "+(Current==null?2:Current.Number)+"   ·   "+_ipBox.Text;
-                _selectedInfo.Text=Dimensions(RemoteSize(Plan,Current))+"    ·    "+Directions[(int)SelectedPlacement()]+"    ·    TLS";
+                _selectedInfo.Text=Dimensions(RemoteSize(Plan,Current))+"    ·    "+Directions[(int)SelectedPlacement()]+"    ·    "+_controller.Quality;
                 _selectedNote.Text=_screens.Count>1?"Нажмите на экран, чтобы сменить получателя файлов.":"Чтобы добавить ещё один ПК, откройте меню «Экраны».";
             }
             _networkTitle.Text=receiver?"Данные для подключения":live?"Выбранный компьютер":"Подключение";
@@ -321,7 +321,7 @@ namespace LanHandoff
             string code=listener?_server.PairingCode:null;
             _pairingCode.Text=code??NoCode;
             _receiveHint.Text=!listener?"Готов к приёму\n\nНажмите «Начать приём», чтобы получить код.":
-                _server.IsClientConnected?"Соединение установлено\n\nЭтот ПК принимает управление.":
+                _server.IsClientConnected?"Соединение установлено\n\n"+_server.Quality:
                 _server.TrustedOnly?"Ожидание сохранённого ПК\n\nДля новой пары остановите приём и удалите прежнюю в настройках.":
                 code==null?"Код истёк. Перезапустите приём.":"Сверьте отпечаток на основном ПК\n\n"+_server.Fingerprint;
             RefreshInspector();

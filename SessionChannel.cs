@@ -15,6 +15,7 @@ namespace LanHandoff
         private readonly PacketQueue _queue = new PacketQueue();
         private readonly TcpClient _client;
         private int _closed;
+        public readonly LinkQuality Quality = new LinkQuality();
         public readonly ClipboardSession Clipboard;
         public readonly Transfers Transfers;
 
@@ -41,7 +42,9 @@ namespace LanHandoff
                     WireMessage type = (WireMessage)reader.ReadByte();
                     if (type == WireMessage.ClipboardEnabled) Clipboard.SetPeer(reader.ReadBoolean());
                     else if (type >= WireMessage.Offer && type <= WireMessage.Receipt) Transfers.Read(type, reader);
-                    else if (type != WireMessage.Ping) receive(type, reader);
+                    else if (type == WireMessage.Ping) Send(new InputPacket { Type = WireMessage.Pong, Stamp = reader.ReadInt64() });
+                    else if (type == WireMessage.Pong) Quality.Record(reader.ReadInt64(), Stopwatch.GetTimestamp());
+                    else receive(type, reader);
                 }
             }
             finally
@@ -61,6 +64,7 @@ namespace LanHandoff
                     if (clock.ElapsedMilliseconds >= HeartbeatMs)
                     {
                         writer.Write((byte)WireMessage.Ping);
+                        writer.Write(Stopwatch.GetTimestamp());
                         writer.Flush();
                         clock.Restart();
                     }
@@ -79,6 +83,9 @@ namespace LanHandoff
             writer.Write((byte)packet.Type);
             switch (packet.Type)
             {
+                case WireMessage.Pong:
+                    writer.Write(packet.Stamp);
+                    break;
                 case WireMessage.SetReturnEdge:
                     writer.Write(packet.A);
                     writer.Write(packet.B);

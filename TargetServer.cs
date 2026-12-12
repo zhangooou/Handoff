@@ -29,6 +29,14 @@ namespace LanHandoff
         private DeviceStore _store;
         public bool TrustedOnly { get; private set; }
         private volatile SessionChannel _channel;
+        public string Quality
+        {
+            get
+            {
+                SessionChannel current = _channel;
+                return current == null ? "" : current.Quality.Describe(System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+        }
         public Transfers Transfers
         {
             get

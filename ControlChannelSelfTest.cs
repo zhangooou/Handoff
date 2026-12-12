@@ -29,6 +29,10 @@ namespace LanHandoff
                 Check(distance == -50, "subpixel motion");
                 motion.Configure(new Size(1,1), new Size(2,2), false, 100);
                 Check(motion.Convert(1,2) == new Point(1,2), "raw motion");
+                var quality = new LinkQuality();
+                long hz = System.Diagnostics.Stopwatch.Frequency;
+                quality.Record(hz, hz + hz/100);
+                Check(quality.Describe(hz*2).Contains("10 мс") && quality.Describe(hz*5) == "Нет ответа", "RTT and stale link");
                 TestPackets();
                 TestGeometry();
                 TestDisplayLayout();
@@ -348,6 +352,7 @@ namespace LanHandoff
                     client.ConnectAsync("127.0.0.1", port, code, fp => fp == server.Fingerprint).GetAwaiter().GetResult();
                     Check(server.PairingCode == null && server.IsClientConnected, "authenticated");
                     Check(!lost.Wait(SessionChannel.TimeoutMs + 500), "idle heartbeat");
+                    Check(server.Quality.Contains("мс") && client.Quality.Contains("мс"), "TLS ping and pong");
                     client.Clipboard.SetLocal(true);
                     client.SendClipboardText("Привет");
                     Check(!sent.Wait(200), "clipboard disabled at peer");

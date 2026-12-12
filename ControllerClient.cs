@@ -16,6 +16,14 @@ namespace LanHandoff
         private readonly Action<string> _disconnected;
         private readonly TcpClient _client = new TcpClient();
         private volatile SessionChannel _channel;
+        public string Quality
+        {
+            get
+            {
+                SessionChannel current = _channel;
+                return current == null ? "" : current.Quality.Describe(System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+        }
         public Transfers Transfers
         {
             get
